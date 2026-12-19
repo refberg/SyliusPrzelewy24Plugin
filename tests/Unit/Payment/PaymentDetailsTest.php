@@ -25,6 +25,20 @@ final class PaymentDetailsTest extends TestCase
         self::assertSame(['transactions' => ['s-1' => ['token' => 'TOKEN', 'status' => 0, 'amount' => 1500, 'currency' => 'PLN']], 'current_session_id' => 's-1'], $payment->getDetails()[Przelewy24Gateway::DETAILS_KEY]);
     }
 
+    public function test_transaction_keeps_the_code_of_the_method_that_registered_it(): void
+    {
+        $payment = new Payment();
+        $payment->setDetails([Przelewy24Gateway::DETAILS_KEY => ['transactions' => ['NOT_STRING' => ['method_code' => 7]]]]);
+        $details = PaymentDetails::of($payment);
+        $details->addTransaction('WITH_CODE', 'T', 1500, 'PLN', 'P24');
+        $details->addTransaction('WITHOUT_CODE', 'T', 1500, 'PLN');
+
+        self::assertSame('P24', $details->getTransactionMethodCode('WITH_CODE'));
+        self::assertNull($details->getTransactionMethodCode('WITHOUT_CODE'));
+        self::assertNull($details->getTransactionMethodCode('NOT_STRING'));
+        self::assertNull($details->getTransactionMethodCode('UNKNOWN'));
+    }
+
     public function test_corrupted_details_are_read_as_empty(): void
     {
         $payment = new Payment();

@@ -12,7 +12,8 @@ use Sylius\Component\Payment\Model\PaymentInterface;
  * Checks that a transaction read from the Przelewy24 API really belongs to the given Sylius payment.
  *
  * The shop is checked by the API call itself: transactions are read with the credentials of the
- * payment method, and the API returns only transactions of that shop.
+ * Przelewy24 method that registered the transaction (status check) or of the notified method
+ * (notification), and the API returns only transactions of that shop.
  */
 final readonly class TransactionValidator implements TransactionValidatorInterface
 {

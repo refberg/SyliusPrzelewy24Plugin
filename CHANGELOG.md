@@ -40,8 +40,11 @@ and removed in 2.0.
   `ApiPlatform\Metadata\UriVariablesFromIriInterface` alias points to the Sylius `IriConverter`, which does not
   implement that interface, so the service container is invalid (`lint:container` fails). The conflict will be removed
   once Sylius ships a fix.
-- New optional last constructor argument of `PaymentTransitionListener` (`EntityManagerInterface`; without it the stored
-  payment state is not checked).
+- New optional last constructor arguments: `PaymentTransitionListener` (`EntityManagerInterface`; without it the stored
+  payment state is not checked), `StatusPaymentRequestHandler` (`PaymentMethodRepositoryInterface`; without it every
+  transaction is checked with the method of the payment request).
+- `PaymentDetails::addTransaction()` has a new optional last argument `?string $methodCode`, stored as `method_code`
+  of the transaction and read by `PaymentDetails::getTransactionMethodCode()`.
 
 ### Deprecated
 
@@ -55,5 +58,13 @@ and removed in 2.0.
   `refunded` either way. `sylius:cancel-unpaid-orders` stops on this exception; some orders of its batch cancelled
   before the conflict may already be saved, the others (including the conflicting order) are not, and the next run
   finishes them. A paid payment protects the order from that run.
+- The status check (the customer's return from Przelewy24 or the `status` payment request through the API) reads and
+  verifies each transaction with the credentials of the Przelewy24 method that registered it, and a paid transaction
+  restores that method on the payment. Before, the method of the payment request was used for all transactions of the
+  payment, so after a switch between two Przelewy24 methods a paid transaction of the first method did not complete the
+  payment (another merchant) or completed it without restoring its method and without the
+  `paid_with_previous_payment_method` warning (the same merchant). Transactions registered before the plugin started
+  storing their method, and transactions whose method was deleted, are handled as before. A transaction whose
+  method is no longer a configured Przelewy24 method is skipped by the status check with a warning in the log.
 
 ### Removed

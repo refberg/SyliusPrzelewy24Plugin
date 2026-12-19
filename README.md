@@ -253,7 +253,11 @@ registered before the switch stays linked to the payment (it is matched by its s
 and can still be paid. The payment is completed by its notification or by a status check (the customer's return from
 Przelewy24 or the `status` payment request through the API); the plugin sets the payment method back to the Przelewy24
 method that was paid, records the `paid_with_previous_payment_method` warning and logs a warning. Refunds of that
-payment from Sylius therefore reach Przelewy24.
+payment from Sylius therefore reach Przelewy24. The status check reads and verifies each transaction with the
+credentials of the Przelewy24 method that registered it (stored in the payment details). Transactions registered before
+the plugin started storing that method and transactions whose method was deleted are checked with the method of the
+payment request. A transaction whose method is no longer a configured Przelewy24 method (incomplete settings or another
+gateway) is skipped with a warning in the log, and the other transactions are still checked.
 
 Notifications with a missing or invalid `sign`, or of another merchant or shop, get HTTP 400 and are not stored.
 Notifications for unknown transactions get HTTP 404. When the Przelewy24 API cannot be reached or rejects the plugin

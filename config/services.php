@@ -157,6 +157,7 @@ return static function (ContainerConfigurator $container): void {
     foreach ([StatusPaymentRequestHandler::class, NotifyPaymentRequestHandler::class] as $class) {
         $services->get($class)->arg('$paymentRequestRepository', service('sylius.repository.payment_request'));
     }
+    $services->get(StatusPaymentRequestHandler::class)->arg('$paymentMethodRepository', service('sylius.repository.payment_method'));
 
     // Notifications
     $services->set(Przelewy24NotifyPaymentProvider::class)

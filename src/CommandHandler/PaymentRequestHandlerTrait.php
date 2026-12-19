@@ -13,6 +13,7 @@ use Sylius\Component\Core\Model\PaymentInterface;
 use Sylius\Component\Payment\Model\PaymentMethodInterface;
 use Sylius\Component\Payment\Model\PaymentRequestInterface;
 use Sylius\Component\Payment\PaymentRequestTransitions;
+use Sylius\Component\Payment\Repository\PaymentMethodRepositoryInterface;
 use Sylius\Component\Payment\Repository\PaymentRequestRepositoryInterface;
 use function in_array;
 use function is_string;
@@ -74,6 +75,23 @@ trait PaymentRequestHandlerTrait
                 $this->transitionRequest($captureRequest, PaymentRequestTransitions::TRANSITION_COMPLETE);
             }
         }
+    }
+
+    /**
+     * The method that registered the Przelewy24 transaction; transactions saved without its code fall back to the given method.
+     *
+     * @param PaymentMethodRepositoryInterface<PaymentMethodInterface>|null $paymentMethodRepository
+     */
+    private function transactionMethod(?PaymentMethodRepositoryInterface $paymentMethodRepository, PaymentDetails $details, string $sessionId, PaymentMethodInterface $fallback): PaymentMethodInterface
+    {
+        $code = $details->getTransactionMethodCode($sessionId);
+        if (null === $code || $code === $fallback->getCode() || !$paymentMethodRepository instanceof PaymentMethodRepositoryInterface) {
+            return $fallback;
+        }
+
+        $method = $paymentMethodRepository->findOneBy(['code' => $code]);
+
+        return $method instanceof PaymentMethodInterface ? $method : $fallback;
     }
 
     /**

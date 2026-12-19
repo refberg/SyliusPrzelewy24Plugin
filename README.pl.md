@@ -247,7 +247,12 @@ Jeśli klient po przekierowaniu do Przelewy24 zmieni metodę płatności zamówi
 zostaje powiązana z płatnością (jest dopasowywana po sessionId, a nie po metodzie płatności) i nadal można ją opłacić.
 Płatność kończy jej powiadomienie albo sprawdzenie statusu (powrót klienta lub payment request `status` w API); plugin
 przywraca metodę Przelewy24, którą zapłacono, zapisuje ostrzeżenie `paid_with_previous_payment_method` i loguje
-ostrzeżenie. Dzięki temu zwroty tej płatności z Syliusa trafiają do Przelewy24.
+ostrzeżenie. Dzięki temu zwroty tej płatności z Syliusa trafiają do Przelewy24. Sprawdzenie statusu odczytuje
+i weryfikuje każdą transakcję z danymi dostępowymi metody Przelewy24, która ją zarejestrowała (zapisywanej
+w szczegółach płatności). Transakcje zarejestrowane, zanim plugin zaczął zapisywać tę metodę, i transakcje, których
+metodę usunięto, są sprawdzane z metodą payment requestu. Transakcja, której metoda nie jest już skonfigurowaną metodą
+Przelewy24 (niepełne ustawienia albo inna bramka), jest pomijana z ostrzeżeniem w logu, a pozostałe transakcje są
+sprawdzane dalej.
 
 Powiadomienia bez poprawnego `sign` albo innego sprzedawcy lub sklepu dostają HTTP 400 i nie są zapisywane.
 Powiadomienia o nieznanych transakcjach dostają HTTP 404. Gdy API Przelewy24 jest niedostępne albo odrzuca dane

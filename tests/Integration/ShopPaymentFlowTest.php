@@ -45,6 +45,7 @@ final class ShopPaymentFlowTest extends IntegrationTestCase
 
         self::assertSame('new', $this->reloadPayment($payment)->getState());
         self::assertSame($sessionId, $this->details($payment)->getCurrentSessionId());
+        self::assertSame(self::METHOD_CODE, $this->details($payment)->getTransactionMethodCode($sessionId));
     }
 
     public function test_opening_the_pay_page_again_reuses_the_transaction(): void
@@ -421,6 +422,30 @@ final class ShopPaymentFlowTest extends IntegrationTestCase
 
         self::assertSame(self::METHOD_CODE, $this->paymentRequests(PaymentRequestInterface::ACTION_REFUND)[0]->getMethod()->getCode());
         self::assertCount(1, $this->p24->requests('POST', '#^/api/v1/transaction/refund$#'));
+    }
+
+    public function test_returning_from_the_transaction_of_another_przelewy24_method_checks_the_old_transaction_with_the_method_that_registered_it(): void
+    {
+        $payment = $this->createPlacedOrder();
+        $this->payInShop();
+        $firstSessionId = $this->p24->lastSessionId();
+
+        $payment = $this->reloadPayment($payment);
+        $payment->setMethod($this->createPrzelewy24Method('P24_OTHER'));
+        $this->em()->flush();
+        $this->payInShop();
+        $secondSessionId = $this->p24->lastSessionId();
+        self::assertNotSame($firstSessionId, $secondSessionId);
+
+        $this->p24->pay($firstSessionId);
+        self::assertTrue($this->returnFromPrzelewy24($secondSessionId)->isRedirect());
+
+        $payment = $this->reloadPayment($payment);
+        self::assertSame('completed', $payment->getState());
+        self::assertSame(self::METHOD_CODE, $payment->getMethod()?->getCode());
+        self::assertSame([['type' => PaymentDetails::WARNING_PAYMENT_METHOD_CHANGED, 'session_id' => $firstSessionId]], PaymentDetails::of($payment)->warnings());
+        self::assertSame(self::METHOD_CODE, PaymentDetails::of($payment)->getTransactionMethodCode($firstSessionId));
+        self::assertSame('P24_OTHER', PaymentDetails::of($payment)->getTransactionMethodCode($secondSessionId));
     }
 
     public function test_notification_signed_for_another_przelewy24_method_never_pays_the_payment(): void
