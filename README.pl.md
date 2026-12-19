@@ -39,6 +39,10 @@ Poza zakresem: BLIK i karty osadzone w sklepie, płatności one-click, raty, cz�
 | 2.2.15+ | 8.2–8.4 | 6.4, 7.4                                |
 | 2.3.5+  | 8.3–8.5 | 6.4, 7.4, 8.x (8.x wymaga PHP 8.4+)     |
 
+API Platform 5.1 nie jest jeszcze obsługiwane: z Syliusem 2.3.5 alias API Platform
+`ApiPlatform\Metadata\UriVariablesFromIriInterface` wskazuje klasę Syliusa, która nie implementuje tego interfejsu,
+dlatego plugin deklaruje `conflict` z `api-platform/symfony` 5.1+.
+
 Sylius 2.2.15 i 2.3.5 to pierwsze wersje z poprawkami do advisories bezpieczeństwa Syliusa z 2026-11-18
 i 2026-12-17; Composer nie instaluje starszych wersji.
 

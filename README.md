@@ -41,6 +41,10 @@ from Sylius.
 | 2.2.15+ | 8.2–8.4 | 6.4, 7.4                           |
 | 2.3.5+  | 8.3–8.5 | 6.4, 7.4, 8.x (8.x needs PHP 8.4+) |
 
+API Platform 5.1 is not supported yet: with Sylius 2.3.5, the API Platform alias
+`ApiPlatform\Metadata\UriVariablesFromIriInterface` points to a Sylius class that does not implement that interface,
+so the plugin declares a `conflict` with `api-platform/symfony` 5.1+.
+
 Sylius 2.2.15 and 2.3.5 are the first versions with the fixes for the Sylius security advisories of 2026-11-18 and
 2026-12-17; Composer refuses to install older versions.
 
