@@ -40,9 +40,20 @@ and removed in 2.0.
   `ApiPlatform\Metadata\UriVariablesFromIriInterface` alias points to the Sylius `IriConverter`, which does not
   implement that interface, so the service container is invalid (`lint:container` fails). The conflict will be removed
   once Sylius ships a fix.
+- New optional last constructor argument of `PaymentTransitionListener` (`EntityManagerInterface`; without it the stored
+  payment state is not checked).
 
 ### Deprecated
 
 ### Fixed
+
+- Cancelling a Przelewy24 payment in Sylius while a Przelewy24 notification changes the same payment no longer
+  overwrites the state written by the notification (e.g. a paid payment saved as `cancelled`, with its transaction not
+  marked as cancelled and no warning). The transition fails with `Doctrine\ORM\OptimisticLockException` (HTTP 409 in
+  the API) and nothing is saved. A refund in Sylius racing the notification of a full refund made in the Przelewy24
+  panel may now fail the same way (HTTP 409) instead of completing without calling Przelewy24; the payment stays
+  `refunded` either way. `sylius:cancel-unpaid-orders` stops on this exception; some orders of its batch cancelled
+  before the conflict may already be saved, the others (including the conflicting order) are not, and the next run
+  finishes them. A paid payment protects the order from that run.
 
 ### Removed
