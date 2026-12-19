@@ -80,7 +80,7 @@ final readonly class CapturePaymentRequestHandler
         }
 
         $details = PaymentDetails::of($payment);
-        $details->addTransaction($sessionId, $registered->token, (int) $payment->getAmount(), (string) $payment->getCurrencyCode());
+        $details->addTransaction($sessionId, $registered->token, (int) $payment->getAmount(), (string) $payment->getCurrencyCode(), $paymentRequest->getMethod()->getCode());
         $details->save();
 
         $paymentRequest->setResponseData([

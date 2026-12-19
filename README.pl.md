@@ -247,7 +247,12 @@ Jeśli klient po przekierowaniu do Przelewy24 zmieni metodę płatności zamówi
 zostaje powiązana z płatnością (jest dopasowywana po sessionId, a nie po metodzie płatności) i nadal można ją opłacić.
 Płatność kończy jej powiadomienie albo sprawdzenie statusu (powrót klienta lub payment request `status` w API); plugin
 przywraca metodę Przelewy24, którą zapłacono, zapisuje ostrzeżenie `paid_with_previous_payment_method` i loguje
-ostrzeżenie. Dzięki temu zwroty tej płatności z Syliusa trafiają do Przelewy24.
+ostrzeżenie. Dzięki temu zwroty tej płatności z Syliusa trafiają do Przelewy24. Sprawdzenie statusu odczytuje
+i weryfikuje każdą transakcję z danymi dostępowymi metody Przelewy24, która ją zarejestrowała (zapisywanej
+w szczegółach płatności). Transakcje zarejestrowane, zanim plugin zaczął zapisywać tę metodę, i transakcje, których
+metodę usunięto, są sprawdzane z metodą payment requestu. Transakcja, której metoda nie jest już skonfigurowaną metodą
+Przelewy24 (niepełne ustawienia albo inna bramka), jest pomijana z ostrzeżeniem w logu, a pozostałe transakcje są
+sprawdzane dalej.
 
 Powiadomienia bez poprawnego `sign` albo innego sprzedawcy lub sklepu dostają HTTP 400 i nie są zapisywane.
 Powiadomienia o nieznanych transakcjach dostają HTTP 404. Gdy API Przelewy24 jest niedostępne albo odrzuca dane
@@ -289,6 +294,11 @@ Jeśli Przelewy24 odrzuci zwrot, który był w toku, powiadomienie zapisuje stat
 płatność zostaje `refunded`. W obu przypadkach wykonaj zwrot w panelu Przelewy24. Sylius nie ponawia nieudanego żądania
 automatycznie, także gdy Przelewy24 było niedostępne.
 
+Jeśli powiadomienie Przelewy24 zmieniło stan płatności po jej wczytaniu (np. pełny zwrot zlecony w panelu Przelewy24),
+stan zapisany przez powiadomienie zostaje: zwrot albo kończy się bez wywołania Przelewy24, bo powiadomienie już zapisało
+zwrot, albo kończy się wyjątkiem `Doctrine\ORM\OptimisticLockException` (HTTP 409 w API, strona błędu w panelu
+administracyjnym) bez zapisu czegokolwiek; odśwież stronę i sprawdź płatność ponownie.
+
 ### Anulowanie
 
 Przelewy24 nie ma API do anulowania zarejestrowanej transakcji. Gdy płatność Przelewy24 zostanie anulowana w Syliusie
@@ -298,6 +308,13 @@ ich nie weryfikuje. Jeśli klient mimo to zapłaci, płatność zostaje anulowan
 
 Płatność, której metodę zmieniono na inną bramkę przed anulowaniem, nie jest obsługiwana przez plugin: jej transakcje
 nie są oznaczane. Taka transakcja po opłaceniu niczego nie kończy (płatność jest anulowana) i też nie jest weryfikowana.
+
+Jeśli powiadomienie Przelewy24 zmieniło stan płatności po jej wczytaniu (np. zweryfikowana wpłata), anulowanie kończy się
+wyjątkiem `Doctrine\ORM\OptimisticLockException` (HTTP 409 w API, strona błędu w panelu administracyjnym) i nic nie
+zostaje zapisane, więc np. opłacona płatność nie zostaje nadpisana jako anulowana; odśwież stronę i zdecyduj ponownie
+(np. zwróć płatność). Komenda `sylius:cancel-unpaid-orders` przerywa się na tym wyjątku; część zamówień bieżącej paczki
+anulowanych przed nim może być już zapisana, pozostałe (w tym zamówienie z konfliktem) nie, a następne uruchomienie je
+dokończy. Przed tym uruchomieniem chroni zamówienie opłacona płatność.
 
 ### Zwroty zlecone w panelu Przelewy24
 

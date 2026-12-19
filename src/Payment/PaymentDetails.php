@@ -17,7 +17,8 @@ use function is_string;
  * Typed access to the Przelewy24 data stored in Payment::$details[Przelewy24Gateway::DETAILS_KEY].
  *
  * Shape:
- *   transactions:         map sessionId => {token, status, amount, currency, order_id, cancelled}
+ *   transactions:         map sessionId => {token, status, amount, currency, order_id, cancelled, method_code}
+ *                         (method_code: payment method that registered the transaction; missing in older transactions)
  *   current_session_id:   transaction registered most recently for this payment
  *   completed_session_id: transaction that completed this payment
  *   refunds:              map refundsUuid => {request_id, status, amount, currency, external}
@@ -54,7 +55,7 @@ final class PaymentDetails
         $this->payment->setDetails($details);
     }
 
-    public function addTransaction(string $sessionId, string $token, int $amount, string $currency): void
+    public function addTransaction(string $sessionId, string $token, int $amount, string $currency, ?string $methodCode = null): void
     {
         $transactions = $this->transactions();
         $transactions[$sessionId] = [
@@ -63,6 +64,9 @@ final class PaymentDetails
             'amount' => $amount,
             'currency' => $currency,
         ];
+        if (null !== $methodCode) {
+            $transactions[$sessionId]['method_code'] = $methodCode;
+        }
         $this->data['transactions'] = $transactions;
         $this->data['current_session_id'] = $sessionId;
     }
@@ -84,6 +88,13 @@ final class PaymentDetails
         $value = $this->transactions()[$sessionId]['order_id'] ?? null;
 
         return is_int($value) ? $value : null;
+    }
+
+    public function getTransactionMethodCode(string $sessionId): ?string
+    {
+        $value = $this->transactions()[$sessionId]['method_code'] ?? null;
+
+        return is_string($value) ? $value : null;
     }
 
     /**

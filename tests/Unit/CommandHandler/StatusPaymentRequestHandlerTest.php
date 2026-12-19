@@ -11,6 +11,7 @@ use Refberg\SyliusPrzelewy24Plugin\Api\Model\Transaction;
 use Refberg\SyliusPrzelewy24Plugin\Command\StatusPaymentRequest;
 use Refberg\SyliusPrzelewy24Plugin\CommandHandler\StatusPaymentRequestHandler;
 use Refberg\SyliusPrzelewy24Plugin\Config\CredentialsResolver;
+use Refberg\SyliusPrzelewy24Plugin\Config\Przelewy24Credentials;
 use Refberg\SyliusPrzelewy24Plugin\Payment\PaymentDetails;
 use Refberg\SyliusPrzelewy24Plugin\Payment\PaymentLockerInterface;
 use Refberg\SyliusPrzelewy24Plugin\Payment\PaymentStateApplierInterface;
@@ -21,8 +22,10 @@ use Sylius\Bundle\PayumBundle\Model\GatewayConfig;
 use Sylius\Component\Core\Model\Payment;
 use Sylius\Component\Core\Model\PaymentMethod;
 use Sylius\Component\Payment\Model\PaymentInterface;
+use Sylius\Component\Payment\Model\PaymentMethodInterface;
 use Sylius\Component\Payment\Model\PaymentRequest;
 use Sylius\Component\Payment\Model\PaymentRequestInterface;
+use Sylius\Component\Payment\Repository\PaymentMethodRepositoryInterface;
 use Sylius\Component\Payment\Repository\PaymentRequestRepositoryInterface;
 use Tests\Refberg\SyliusPrzelewy24Plugin\Support\FakePrzelewy24;
 use Tests\Refberg\SyliusPrzelewy24Plugin\Support\MemoryLogger;
@@ -166,6 +169,101 @@ final class StatusPaymentRequestHandlerTest extends TestCase
         self::assertSame(['error' => 'Payment method "BANK_TRANSFER" is not a Przelewy24 payment method.'], $statusRequest->getResponseData());
     }
 
+    public function test_each_open_transaction_is_checked_with_the_method_that_registered_it_and_that_method_is_restored(): void
+    {
+        $paidMethod = self::p24Method();
+        $method = self::p24Method('P24_OTHER', 654321);
+        $payment = self::payment($method, []);
+        $details = PaymentDetails::of($payment);
+        $details->addTransaction('s-1', 'token-s-1', 1500, 'PLN', 'P24');
+        $details->addTransaction('s-2', 'token-s-2', 1500, 'PLN', 'P24_OTHER');
+        $details->save();
+        $statusRequest = self::request($payment, $method, PaymentRequestInterface::ACTION_STATUS, PaymentRequestInterface::STATE_NEW, null);
+        $paymentMethodRepository = $this->createMock(PaymentMethodRepositoryInterface::class);
+        $paymentMethodRepository->expects(self::once())->method('findOneBy')->with(['code' => 'P24'])->willReturn($paidMethod);
+        $checkedWithMerchantIds = [];
+        $synchronizer = self::createStub(PaymentSynchronizerInterface::class);
+        $synchronizer->method('synchronize')->willReturnCallback(static function (PaymentInterface $synchronized, string $sessionId, Przelewy24Credentials $credentials) use (&$checkedWithMerchantIds): string {
+            $checkedWithMerchantIds[$sessionId] = $credentials->merchantId;
+
+            return 's-1' === $sessionId ? PaymentStateApplierInterface::RESULT_COMPLETED : PaymentStateApplierInterface::RESULT_UNCHANGED;
+        });
+
+        $this->invoke($statusRequest, [$statusRequest], $synchronizer, paymentMethodRepository: $paymentMethodRepository);
+
+        self::assertSame(['s-2' => 654321, 's-1' => FakePrzelewy24::MERCHANT_ID], $checkedWithMerchantIds);
+        self::assertSame($paidMethod, $payment->getMethod());
+        self::assertSame([['type' => PaymentDetails::WARNING_PAYMENT_METHOD_CHANGED, 'session_id' => 's-1']], PaymentDetails::of($payment)->warnings());
+        self::assertSame(PaymentRequestInterface::STATE_COMPLETED, $statusRequest->getState());
+    }
+
+    #[TestWith([null, true])]
+    #[TestWith(['P24', false])]
+    #[TestWith(['UNKNOWN', true])]
+    public function test_transaction_without_a_known_registering_method_is_checked_with_the_request_method(?string $methodCode, bool $withRepository): void
+    {
+        $method = self::p24Method('P24_OTHER', 654321);
+        $payment = self::payment($method, []);
+        $details = PaymentDetails::of($payment);
+        $details->addTransaction('s-1', 'token-s-1', 1500, 'PLN', $methodCode);
+        $details->save();
+        $otherMethod = new PaymentMethod();
+        $otherMethod->setCode('BANK_TRANSFER');
+        $payment->setMethod($otherMethod);
+        $statusRequest = self::request($payment, $method, PaymentRequestInterface::ACTION_STATUS, PaymentRequestInterface::STATE_NEW, null);
+        $paymentMethodRepository = null;
+        if ($withRepository) {
+            $paymentMethodRepository = self::createStub(PaymentMethodRepositoryInterface::class);
+            $paymentMethodRepository->method('findOneBy')->willReturn(null);
+        }
+        $checkedWithMerchantIds = [];
+        $synchronizer = self::createStub(PaymentSynchronizerInterface::class);
+        $synchronizer->method('synchronize')->willReturnCallback(static function (PaymentInterface $synchronized, string $sessionId, Przelewy24Credentials $credentials) use (&$checkedWithMerchantIds): string {
+            $checkedWithMerchantIds[$sessionId] = $credentials->merchantId;
+
+            return PaymentStateApplierInterface::RESULT_COMPLETED;
+        });
+
+        $this->invoke($statusRequest, [$statusRequest], $synchronizer, paymentMethodRepository: $paymentMethodRepository);
+
+        self::assertSame(['s-1' => 654321], $checkedWithMerchantIds);
+        self::assertSame($method, $payment->getMethod());
+    }
+
+    public function test_open_transaction_of_an_unusable_method_is_skipped_and_the_other_transactions_are_checked(): void
+    {
+        $unusableMethod = self::p24Method();
+        $unusableMethod->getGatewayConfig()?->setConfig([Przelewy24Gateway::CONFIG_ENVIRONMENT => 'sandbox']);
+        $method = self::p24Method('P24_OTHER', 654321);
+        $payment = self::payment($method, []);
+        $details = PaymentDetails::of($payment);
+        $details->addTransaction('s-1', 'token-s-1', 1500, 'PLN', 'P24_OTHER');
+        $details->addTransaction('s-2', 'token-s-2', 1500, 'PLN', 'P24');
+        $details->save();
+        $statusRequest = self::request($payment, $method, PaymentRequestInterface::ACTION_STATUS, PaymentRequestInterface::STATE_NEW, null);
+        $paymentMethodRepository = self::createStub(PaymentMethodRepositoryInterface::class);
+        $paymentMethodRepository->method('findOneBy')->willReturn($unusableMethod);
+        $checked = [];
+        $synchronizer = self::createStub(PaymentSynchronizerInterface::class);
+        $synchronizer->method('synchronize')->willReturnCallback(static function (PaymentInterface $synchronized, string $sessionId) use (&$checked): string {
+            $checked[] = $sessionId;
+
+            return PaymentStateApplierInterface::RESULT_UNCHANGED;
+        });
+        $logger = new MemoryLogger();
+
+        $this->invoke($statusRequest, [$statusRequest], $synchronizer, $logger, paymentMethodRepository: $paymentMethodRepository);
+
+        self::assertSame(['s-1'], $checked);
+        self::assertSame([[
+            'level' => 'warning',
+            'message' => 'Skipped Przelewy24 transaction status check: the payment method that registered the transaction is not usable.',
+            'context' => ['payment_id' => 42, 'session_id' => 's-2', 'reason' => 'Payment method "P24" has no valid Przelewy24 "merchant_id" setting.'],
+        ]], $logger->records);
+        self::assertSame(PaymentRequestInterface::STATE_COMPLETED, $statusRequest->getState());
+        self::assertSame($method, $payment->getMethod());
+    }
+
     /**
      * @param list<PaymentRequestInterface> $requests
      * @param array<string, int> $p24Statuses
@@ -186,8 +284,9 @@ final class StatusPaymentRequestHandlerTest extends TestCase
 
     /**
      * @param list<PaymentRequestInterface> $requests
+     * @param PaymentMethodRepositoryInterface<PaymentMethodInterface>|null $paymentMethodRepository
      */
-    private function invoke(PaymentRequestInterface $statusRequest, array $requests, PaymentSynchronizerInterface $synchronizer, MemoryLogger $logger = new MemoryLogger(), ?PaymentLockerInterface $locker = null): void
+    private function invoke(PaymentRequestInterface $statusRequest, array $requests, PaymentSynchronizerInterface $synchronizer, MemoryLogger $logger = new MemoryLogger(), ?PaymentLockerInterface $locker = null, ?PaymentMethodRepositoryInterface $paymentMethodRepository = null): void
     {
         $paymentRequestProvider = self::createStub(PaymentRequestProviderInterface::class);
         $paymentRequestProvider->method('provide')->willReturn($statusRequest);
@@ -205,23 +304,24 @@ final class StatusPaymentRequestHandlerTest extends TestCase
             new PaymentStateMachine(),
             $logger,
             $paymentRequestRepository,
+            $paymentMethodRepository,
         );
 
         $handler(new StatusPaymentRequest('3f2504e0-4f89-11d3-9a0c-0305e82c3301'));
     }
 
-    private static function p24Method(): PaymentMethod
+    private static function p24Method(string $code = 'P24', int $merchantId = FakePrzelewy24::MERCHANT_ID): PaymentMethod
     {
         $gatewayConfig = new GatewayConfig();
         $gatewayConfig->setFactoryName(Przelewy24Gateway::FACTORY_NAME);
         $gatewayConfig->setConfig([
             Przelewy24Gateway::CONFIG_ENVIRONMENT => 'sandbox',
-            Przelewy24Gateway::CONFIG_MERCHANT_ID => (string) FakePrzelewy24::MERCHANT_ID,
+            Przelewy24Gateway::CONFIG_MERCHANT_ID => (string) $merchantId,
             Przelewy24Gateway::CONFIG_CRC_KEY => FakePrzelewy24::CRC_KEY,
             Przelewy24Gateway::CONFIG_API_KEY => FakePrzelewy24::API_KEY,
         ]);
         $method = new PaymentMethod();
-        $method->setCode('P24');
+        $method->setCode($code);
         $method->setGatewayConfig($gatewayConfig);
 
         return $method;

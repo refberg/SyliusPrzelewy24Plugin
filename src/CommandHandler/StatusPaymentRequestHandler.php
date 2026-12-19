@@ -17,7 +17,9 @@ use Refberg\SyliusPrzelewy24Plugin\Payment\PaymentStateApplierInterface;
 use Refberg\SyliusPrzelewy24Plugin\Payment\PaymentSynchronizerInterface;
 use Sylius\Abstraction\StateMachine\StateMachineInterface;
 use Sylius\Bundle\PaymentBundle\Provider\PaymentRequestProviderInterface;
+use Sylius\Component\Payment\Model\PaymentMethodInterface;
 use Sylius\Component\Payment\Model\PaymentRequestInterface;
+use Sylius\Component\Payment\Repository\PaymentMethodRepositoryInterface;
 use Sylius\Component\Payment\Repository\PaymentRequestRepositoryInterface;
 use function array_slice;
 
@@ -38,6 +40,7 @@ final readonly class StatusPaymentRequestHandler
 
     /**
      * @param PaymentRequestRepositoryInterface<PaymentRequestInterface>|null $paymentRequestRepository
+     * @param PaymentMethodRepositoryInterface<PaymentMethodInterface>|null $paymentMethodRepository
      */
     public function __construct(
         private PaymentRequestProviderInterface $paymentRequestProvider,
@@ -47,6 +50,7 @@ final readonly class StatusPaymentRequestHandler
         private StateMachineInterface $stateMachine,
         private LoggerInterface $logger = new NullLogger(),
         private ?PaymentRequestRepositoryInterface $paymentRequestRepository = null,
+        private ?PaymentMethodRepositoryInterface $paymentMethodRepository = null,
     ) {
     }
 
@@ -62,8 +66,22 @@ final readonly class StatusPaymentRequestHandler
 
             $details = PaymentDetails::of($payment);
             foreach (array_slice($details->getOpenSessionIds(), 0, self::MAX_CHECKED_TRANSACTIONS) as $sessionId) {
+                $transactionMethod = $this->transactionMethod($this->paymentMethodRepository, $details, $sessionId, $method);
+
                 try {
-                    $result = $this->synchronizer->synchronize($payment, $sessionId, $credentials);
+                    $transactionCredentials = $transactionMethod === $method ? $credentials : $this->credentialsResolver->resolve($transactionMethod);
+                } catch (InvalidConfigurationException $exception) {
+                    $this->logger->warning('Skipped Przelewy24 transaction status check: the payment method that registered the transaction is not usable.', [
+                        'payment_id' => $payment->getId(),
+                        'session_id' => $sessionId,
+                        'reason' => $exception->getMessage(),
+                    ]);
+
+                    continue;
+                }
+
+                try {
+                    $result = $this->synchronizer->synchronize($payment, $sessionId, $transactionCredentials);
                 } catch (Przelewy24ApiException $exception) {
                     // Assumption (not confirmed in the sandbox): an unpaid transaction may be reported as not found.
                     if ($exception->isNotFound()) {
@@ -74,7 +92,7 @@ final readonly class StatusPaymentRequestHandler
                 }
 
                 if (PaymentStateApplierInterface::RESULT_COMPLETED === $result) {
-                    $this->restorePaidMethod($payment, $method, $sessionId);
+                    $this->restorePaidMethod($payment, $transactionMethod, $sessionId);
                 }
             }
             $this->closeCaptureRequests($this->paymentRequestRepository, $payment);

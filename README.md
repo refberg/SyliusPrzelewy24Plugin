@@ -253,7 +253,11 @@ registered before the switch stays linked to the payment (it is matched by its s
 and can still be paid. The payment is completed by its notification or by a status check (the customer's return from
 Przelewy24 or the `status` payment request through the API); the plugin sets the payment method back to the Przelewy24
 method that was paid, records the `paid_with_previous_payment_method` warning and logs a warning. Refunds of that
-payment from Sylius therefore reach Przelewy24.
+payment from Sylius therefore reach Przelewy24. The status check reads and verifies each transaction with the
+credentials of the Przelewy24 method that registered it (stored in the payment details). Transactions registered before
+the plugin started storing that method and transactions whose method was deleted are checked with the method of the
+payment request. A transaction whose method is no longer a configured Przelewy24 method (incomplete settings or another
+gateway) is skipped with a warning in the log, and the other transactions are still checked.
 
 Notifications with a missing or invalid `sign`, or of another merchant or shop, get HTTP 400 and are not stored.
 Notifications for unknown transactions get HTTP 404. When the Przelewy24 API cannot be reached or rejects the plugin
@@ -295,6 +299,12 @@ error is logged. If Przelewy24 rejects a refund that was in progress, the refund
 `rejected` status and the plugin logs an error; the payment stays `refunded`. In both cases make the refund in the
 Przelewy24 panel. Sylius does not retry a failed request automatically, also when Przelewy24 was unavailable.
 
+If a Przelewy24 notification changed the payment state after the payment was loaded (for example a full refund made in
+the Przelewy24 panel), the state written by the notification is kept: the refund either completes without calling
+Przelewy24, because the notification already recorded the refund, or fails with `Doctrine\ORM\OptimisticLockException`
+(HTTP 409 in the API, an error page in the admin panel) without saving anything; reload the page and check the payment
+again.
+
 ### Cancellation
 
 Przelewy24 has no API to cancel a registered transaction. When a Przelewy24 payment is cancelled in Sylius (for example
@@ -305,6 +315,13 @@ and never verifies it. If the customer pays it anyway, the payment stays cancell
 A payment whose method was switched to another gateway before the cancellation is not handled by the plugin: its
 transactions are not marked. Such a transaction, if paid, would complete nothing (the payment is cancelled) and is not
 verified either.
+
+If a Przelewy24 notification changed the payment state after the payment was loaded (for example a verified payment),
+the cancellation fails with `Doctrine\ORM\OptimisticLockException` (HTTP 409 in the API, an error page in the admin
+panel) and nothing is saved, so for example a paid payment is not overwritten as cancelled; reload the page and decide
+again (for example refund the payment). The `sylius:cancel-unpaid-orders` command stops on this exception; some orders
+of the current batch cancelled before it may already be saved, the others (including the conflicting order) are not,
+and the next run finishes them. A paid payment protects the order from that run.
 
 ### Refunds made in the Przelewy24 panel
 
