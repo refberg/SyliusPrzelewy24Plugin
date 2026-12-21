@@ -44,9 +44,11 @@ First release.
   whose method is no longer a configured Przelewy24 method is skipped with a warning in the log.
 - Support for applications without the Sylius shop, admin panel or Twig Hooks.
 - Documented limit: customer email addresses longer than 50 characters cannot pay with Przelewy24 (API limit).
-- Support for Sylius 2.2.15+ and 2.3.5+, PHP 8.2 to 8.5 and Symfony 6.4, 7.4 and 8.x. Sylius 2.2.15 and 2.3.5 are
-  the first versions with the fixes for the Sylius security advisories GHSA-qf53-r587-295p, GHSA-vhpc-rcxq-vfgr and
-  GHSA-fpgw-g9hj-m43q of 2026-11-18 and GHSA-rqvj-fxpc-7jc4 of 2026-12-17; Composer refuses to install older versions.
+- Support for PHP 8.2 to 8.5 and Symfony 6.4, 7.4 and 8.x. Requires `sylius/sylius` 2.2.12+ or 2.3.2+. Use the
+  latest 2.2.x or 2.3.x release: releases before 2.2.13 and 2.3.3 lack the fixes for the Sylius security advisories
+  GHSA-qf53-r587-295p, GHSA-vhpc-rcxq-vfgr and GHSA-fpgw-g9hj-m43q of 2026-11-18, releases before 2.2.15 and 2.3.5
+  lack the fix for GHSA-rqvj-fxpc-7jc4 of 2026-12-17, and Composer refuses to install them unless its security
+  blocking is disabled.
 - Conflicts with `api-platform/metadata` 5.1+, which every API Platform 5.1 component requires: API Platform 5.1
   (released 2026-12-19) is not supported yet. With Sylius 2.3.5 the `ApiPlatform\Metadata\UriVariablesFromIriInterface`
   alias of API Platform 5.1 points to the Sylius `IriConverter`, which does not implement that interface, and with
