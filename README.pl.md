@@ -41,7 +41,8 @@ Poza zakresem: BLIK i karty osadzone w sklepie, płatności one-click, raty, cz�
 
 API Platform 5.1 nie jest jeszcze obsługiwane: z Syliusem 2.3.5 alias API Platform
 `ApiPlatform\Metadata\UriVariablesFromIriInterface` wskazuje klasę Syliusa, która nie implementuje tego interfejsu,
-dlatego plugin deklaruje `conflict` z `api-platform/symfony` 5.1+.
+a z Syliusem 2.3.6 dzieje się to samo, gdy `api-platform/metadata` 5.1 jest zainstalowane z `api-platform/symfony` 5.0.
+Dlatego plugin deklaruje `conflict` z `api-platform/metadata` 5.1+, którego wymaga każdy komponent API Platform 5.1.
 
 Sylius 2.2.15 i 2.3.5 to pierwsze wersje z poprawkami do advisories bezpieczeństwa Syliusa z 2026-11-18
 i 2026-12-17; Composer nie instaluje starszych wersji.

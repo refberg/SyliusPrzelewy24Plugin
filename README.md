@@ -43,7 +43,9 @@ from Sylius.
 
 API Platform 5.1 is not supported yet: with Sylius 2.3.5, the API Platform alias
 `ApiPlatform\Metadata\UriVariablesFromIriInterface` points to a Sylius class that does not implement that interface,
-so the plugin declares a `conflict` with `api-platform/symfony` 5.1+.
+and with Sylius 2.3.6 the same happens when `api-platform/metadata` 5.1 is installed with `api-platform/symfony` 5.0.
+The plugin therefore declares a `conflict` with `api-platform/metadata` 5.1+, which every API Platform 5.1 component
+requires.
 
 Sylius 2.2.15 and 2.3.5 are the first versions with the fixes for the Sylius security advisories of 2026-11-18 and
 2026-12-17; Composer refuses to install older versions.
