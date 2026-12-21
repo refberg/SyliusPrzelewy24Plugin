@@ -59,10 +59,11 @@ uses the winzou adapter (`winzou_state_machine` in `sylius_state_machine_abstrac
 
 ## Installation
 
-1. Install the package:
+1. Add the GitHub repository (version 0.9 is not published on Packagist) and install the package:
 
    ```bash
-   composer require refberg/sylius-przelewy24-plugin
+   composer config repositories.refberg-sylius-przelewy24-plugin vcs https://github.com/refberg/SyliusPrzelewy24Plugin
+   composer require refberg/sylius-przelewy24-plugin:^0.9
    ```
 
 2. Register the bundle in `config/bundles.php`, if Symfony Flex did not do it:
@@ -339,8 +340,10 @@ the payment details.
 
 ## Assumptions not yet confirmed in the Przelewy24 sandbox
 
-The plugin follows the [Przelewy24 REST API documentation](https://developers.przelewy24.pl/index.php?en) (version 1.0.18).
-These points are not stated there and are covered by tests against the fake API only:
+The plugin has not been run against the Przelewy24 sandbox yet: all flows are covered by automated tests
+only (mostly against the fake API).
+It follows the [Przelewy24 REST API documentation](https://developers.przelewy24.pl/index.php?en) (version 1.0.18).
+These points are not stated there:
 
 - Basic authentication uses the shop ID (posId) as the login.
 - Status `1` of `transaction/by/sessionId` means "paid, not verified" and can be verified.
@@ -353,6 +356,9 @@ These points are not stated there and are covered by tests against the fake API 
   A panel refund without `requestId`, or not listed by the API, is not recorded.
 - Przelewy24 retries a refund notification answered with HTTP 5xx.
 - A transaction registered before the customer switched the payment method in Sylius can still be paid.
+- What Przelewy24 answers when `transaction/by/sessionId` is called with the credentials of another merchant. The status
+  check skips a 404 like an unpaid transaction and fails on any other error. The status check of transactions
+  registered by Przelewy24 methods of different merchants is covered by unit tests only.
 
 ## Security notes
 
@@ -400,6 +406,11 @@ promise.
 
 The plugin follows semantic versioning. Features are deprecated in a 1.x release and removed in 2.0.
 See [CHANGELOG.md](CHANGELOG.md).
+
+Version 0.9 is released before 1.0 because the plugin has not been confirmed in the Przelewy24 sandbox yet
+(see [Assumptions not yet confirmed in the Przelewy24 sandbox](#assumptions-not-yet-confirmed-in-the-przelewy24-sandbox)).
+Until 1.0, the plugin API and configuration may change in a minor release. Before going to production, test payments,
+notifications, cancellations and refunds on your own Przelewy24 sandbox account.
 
 ## Development
 

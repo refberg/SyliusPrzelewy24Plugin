@@ -57,10 +57,11 @@ adaptera winzou (`winzou_state_machine` w `sylius_state_machine_abstraction.grap
 
 ## Instalacja
 
-1. Zainstaluj pakiet:
+1. Dodaj repozytorium GitHuba (wersja 0.9 nie jest opublikowana w Packagist) i zainstaluj pakiet:
 
    ```bash
-   composer require refberg/sylius-przelewy24-plugin
+   composer config repositories.refberg-sylius-przelewy24-plugin vcs https://github.com/refberg/SyliusPrzelewy24Plugin
+   composer require refberg/sylius-przelewy24-plugin:^0.9
    ```
 
 2. Zarejestruj bundle w `config/bundles.php`, jeśli Symfony Flex tego nie zrobił:
@@ -332,8 +333,10 @@ zwrotu dwa razy, nie zapisuje więcej, niż pokazuje Przelewy24, i nie przejmuje
 
 ## Założenia niepotwierdzone jeszcze w sandboxie Przelewy24
 
+Pluginu nie uruchamiano jeszcze w sandboxie Przelewy24: wszystkie ścieżki są pokryte tylko testami automatycznymi
+(głównie na atrapie API).
 Plugin opiera się na [dokumentacji REST API Przelewy24](https://developers.przelewy24.pl/index.php?pl) (wersja 1.0.18).
-Poniższe punkty nie wynikają z niej wprost i są pokryte tylko testami na atrapie API:
+Poniższe punkty nie wynikają z niej wprost:
 
 - Loginem Basic Auth jest ID sklepu (posId).
 - Status `1` w `transaction/by/sessionId` oznacza „opłacona, niezweryfikowana” i taką transakcję można zweryfikować.
@@ -345,6 +348,9 @@ Poniższe punkty nie wynikają z niej wprost i są pokryte tylko testami na atra
   Zwrot z panelu bez `requestId` albo nieobecny w API nie jest zapisywany.
 - Przelewy24 ponawia powiadomienie o zwrocie, na które endpoint odpowiedział HTTP 5xx.
 - Transakcję zarejestrowaną przed zmianą metody płatności w Syliusie nadal można opłacić.
+- Odpowiedź Przelewy24 na `transaction/by/sessionId` wywołane z danymi innego sprzedawcy. Sprawdzanie statusu pomija
+  404 jak nieopłaconą transakcję, a przy każdym innym błędzie kończy się niepowodzeniem. Sprawdzanie statusu transakcji
+  zarejestrowanych przez metody Przelewy24 różnych sprzedawców jest pokryte tylko testami jednostkowymi.
 
 ## Bezpieczeństwo
 
@@ -390,6 +396,11 @@ Klasy oznaczone `@internal` (handlery poleceń, ich trait, `Api\Json`) nie są o
 
 Plugin stosuje wersjonowanie semantyczne. Funkcje są oznaczane jako przestarzałe w wydaniach 1.x i usuwane w 2.0.
 Zob. [CHANGELOG.md](CHANGELOG.md).
+
+Wersja 0.9 poprzedza 1.0, bo pluginu nie potwierdzono jeszcze w sandboxie Przelewy24
+(zob. [Założenia niepotwierdzone jeszcze w sandboxie Przelewy24](#założenia-niepotwierdzone-jeszcze-w-sandboxie-przelewy24)).
+Do wersji 1.0 API i konfiguracja pluginu mogą się zmienić w wydaniu minor. Przed uruchomieniem produkcyjnym przetestuj
+płatności, powiadomienia, anulowanie i zwroty na własnym koncie sandboxowym Przelewy24.
 
 ## Rozwój
 
