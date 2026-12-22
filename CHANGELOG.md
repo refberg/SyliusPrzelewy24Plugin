@@ -5,6 +5,13 @@ and removed in 2.0.
 
 ## Unreleased
 
+### Fixed
+
+- A `status` payment request created through the API with a different payment method than the one that registered the
+  paid Przelewy24 transaction completes the payment and restores the paid method also when the customer had switched
+  the order to another payment method. In 1.0.0 the API answered with HTTP 422 and the payment stayed `new`. The
+  customer's return to the shop was not affected.
+
 ## 1.0.0 (2026-12-22)
 
 First release.

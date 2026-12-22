@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Refberg\SyliusPrzelewy24Plugin\Integration;
 
+use PHPUnit\Framework\Attributes\TestWith;
 use Refberg\SyliusPrzelewy24Plugin\Api\Model\Transaction;
+use Refberg\SyliusPrzelewy24Plugin\Payment\PaymentDetails;
+use Sylius\Component\Payment\Model\PaymentRequestInterface;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -59,6 +62,37 @@ final class ApiPaymentFlowTest extends IntegrationTestCase
         self::assertSame([], $this->p24->sessionIds());
         self::assertSame([], $this->p24->requests());
         self::assertSame('new', $this->reloadPayment($payment)->getState());
+    }
+
+    #[TestWith([self::METHOD_CODE])]
+    #[TestWith(['BANK_TRANSFER'])]
+    public function test_status_requested_with_another_method_restores_the_paid_method(string $switchedTo): void
+    {
+        $payment = $this->createPlacedOrder();
+        $p24 = $payment->getMethod();
+        self::assertNotNull($p24);
+        $payment->setMethod($this->createPrzelewy24Method('P24_OTHER'));
+        $this->em()->flush();
+        $this->payInShop();
+        $sessionId = $this->p24->lastSessionId();
+        $this->p24->pay($sessionId);
+        if (self::METHOD_CODE === $switchedTo) {
+            $payment = $this->reloadPayment($payment);
+            $payment->setMethod($this->em()->find($p24::class, $p24->getId()));
+            $this->em()->flush();
+        } else {
+            $payment = $this->switchToBankTransfer($payment);
+        }
+
+        $created = $this->postPaymentRequest(['paymentId' => $payment->getId(), 'paymentMethodCode' => self::METHOD_CODE, 'action' => 'status']);
+
+        self::assertSame(Response::HTTP_CREATED, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        self::assertSame(PaymentRequestInterface::STATE_COMPLETED, $created['state']);
+        $payment = $this->reloadPayment($payment);
+        self::assertSame('completed', $payment->getState());
+        self::assertSame('P24_OTHER', $payment->getMethod()?->getCode());
+        self::assertSame([['type' => PaymentDetails::WARNING_PAYMENT_METHOD_CHANGED, 'session_id' => $sessionId]], PaymentDetails::of($payment)->warnings());
+        self::assertSame(PaymentRequestInterface::STATE_COMPLETED, $this->paymentRequests(PaymentRequestInterface::ACTION_STATUS)[0]->getState());
     }
 
     public function test_refund_action_is_not_available_to_shop_api_clients(): void
