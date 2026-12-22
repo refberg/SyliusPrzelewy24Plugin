@@ -11,7 +11,6 @@ use Refberg\SyliusPrzelewy24Plugin\Payment\PaymentDetails;
 use Refberg\SyliusPrzelewy24Plugin\Przelewy24Gateway;
 use Sylius\Abstraction\StateMachine\StateMachineInterface;
 use Sylius\Component\Core\Model\PaymentInterface;
-use Sylius\Component\Core\Model\PaymentMethodInterface;
 use Sylius\Component\Payment\Model\PaymentRequestInterface;
 use Sylius\Component\Payment\PaymentRequestTransitions;
 use Sylius\Component\Payment\PaymentTransitions;
@@ -499,22 +498,6 @@ final class ShopPaymentFlowTest extends IntegrationTestCase
         self::assertSame([['type' => PaymentDetails::WARNING_LATE_PAYMENT, 'session_id' => $sessionId]], $this->details($payment)->warnings());
         self::assertSame(Transaction::STATUS_ADVANCE_PAYMENT, $this->details($payment)->getTransactionStatus($sessionId));
         self::assertSame(PaymentRequestInterface::STATE_COMPLETED, $this->paymentRequests(PaymentRequestInterface::ACTION_CAPTURE)[0]->getState());
-    }
-
-    private function switchToBankTransfer(PaymentInterface $payment): PaymentInterface
-    {
-        $bankTransfer = $this->factory('payment_method')->createNew();
-        self::assertInstanceOf(PaymentMethodInterface::class, $bankTransfer);
-        $bankTransfer->setCode('BANK_TRANSFER');
-        $bankTransfer->setCurrentLocale('en_US');
-        $bankTransfer->setFallbackLocale('en_US');
-        $bankTransfer->setName('Bank transfer');
-        $payment = $this->reloadPayment($payment);
-        $payment->setMethod($bankTransfer);
-        $this->em()->persist($bankTransfer);
-        $this->em()->flush();
-
-        return $payment;
     }
 
     private function finalizeCaptureRequests(string $transition): void
