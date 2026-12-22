@@ -407,8 +407,8 @@ Klasy oznaczone `@internal` (handlery poleceń, ich trait, `Api\Json`) nie są o
 Plugin stosuje wersjonowanie semantyczne. Funkcje są oznaczane jako przestarzałe w wydaniach 1.x i usuwane w 2.0.
 Zob. [CHANGELOG.md](CHANGELOG.md).
 
-Wersja 0.9 poprzedza 1.0, bo części założeń, w tym powiadomień o zwrotach i zwrotów zleconych w panelu Przelewy24,
-nie potwierdzono jeszcze w sandboxie Przelewy24
+Wersja 0.9 poprzedza 1.0, bo części założeń, w tym powiadomień o zwrotach i zwrotów zleconych w panelu
+Przelewy24, nie potwierdzono jeszcze w sandboxie Przelewy24
 (zob. [Założenia niepotwierdzone jeszcze w sandboxie Przelewy24](#założenia-niepotwierdzone-jeszcze-w-sandboxie-przelewy24)).
 Do wersji 1.0 API i konfiguracja pluginu mogą się zmienić w wydaniu minor. Przed uruchomieniem produkcyjnym przetestuj
 płatności, powiadomienia, anulowanie i zwroty na własnym koncie sandboxowym Przelewy24.
