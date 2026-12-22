@@ -346,22 +346,26 @@ the payment details.
 
 ## Assumptions not yet confirmed in the Przelewy24 sandbox
 
-The plugin has not been run against the Przelewy24 sandbox yet: all flows are covered by automated tests
-only (mostly against the fake API).
-It follows the [Przelewy24 REST API documentation](https://developers.przelewy24.pl/index.php?en) (version 1.0.18).
-These points are not stated there:
+Confirmed in the Przelewy24 sandbox on 2026-12-22 (payments through a public shop): transaction registration with
+Basic authentication using the shop ID (posId) as the login, a payment completed by its signed notification (status `1`
+of `transaction/by/sessionId`, then `transaction/verify`), a refund requested from Sylius accepted by
+`transaction/refund`, and a transaction paid on its old link after the payment was cancelled in Sylius, which was not
+verified, and the payment stayed cancelled. Przelewy24 repeated the notification of that unverified transaction at
+intervals of 3, 5 and 15 minutes, although each notification was answered with HTTP 200.
 
-- Basic authentication uses the shop ID (posId) as the login.
-- Status `1` of `transaction/by/sessionId` means "paid, not verified" and can be verified.
-- `transaction/by/sessionId` of a registered, unpaid transaction answers status `0`; a 404 is treated the same way
-  during status checks.
-- Przelewy24 does not need a particular HTTP status in the response to a notification; it repeats notifications until
-  the transaction is verified.
+It follows the [Przelewy24 REST API documentation](https://developers.przelewy24.pl/index.php?en) (version 1.0.18).
+These points are not confirmed yet:
+
+- No refund notification arrived within 54 minutes of the refund requested from Sylius, so refund notifications and
+  the final refund status are covered by tests against the fake API only.
+- `refund/by/orderId` has not been called on the real API.
 - Refunds made in the Przelewy24 panel are notified to the default refund notification URL, when it is set.
 - Refund notifications and the `refund/by/orderId` list carry the `requestId` of refunds made in the Przelewy24 panel.
   A panel refund without `requestId`, or not listed by the API, is not recorded.
 - Przelewy24 retries a refund notification answered with HTTP 5xx.
 - A transaction registered before the customer switched the payment method in Sylius can still be paid.
+- Whether `transaction/by/sessionId` of a registered, unpaid transaction answers status `0` or 404. The status check of
+  such a transaction in the sandbox kept the payment `new`, which the plugin does for both answers.
 - What Przelewy24 answers when `transaction/by/sessionId` is called with the credentials of another merchant. The status
   check skips a 404 like an unpaid transaction and fails on any other error. The status check of transactions
   registered by Przelewy24 methods of different merchants is covered by unit tests only.
@@ -413,7 +417,8 @@ promise.
 The plugin follows semantic versioning. Features are deprecated in a 1.x release and removed in 2.0.
 See [CHANGELOG.md](CHANGELOG.md).
 
-Version 0.9 is released before 1.0 because the plugin has not been confirmed in the Przelewy24 sandbox yet
+Version 0.9 is released before 1.0 because some assumptions, among them refund notifications and refunds made in the
+Przelewy24 panel, have not been confirmed in the Przelewy24 sandbox yet
 (see [Assumptions not yet confirmed in the Przelewy24 sandbox](#assumptions-not-yet-confirmed-in-the-przelewy24-sandbox)).
 Until 1.0, the plugin API and configuration may change in a minor release. Before going to production, test payments,
 notifications, cancellations and refunds on your own Przelewy24 sandbox account.

@@ -338,21 +338,26 @@ zwrotu dwa razy, nie zapisuje więcej, niż pokazuje Przelewy24, i nie przejmuje
 
 ## Założenia niepotwierdzone jeszcze w sandboxie Przelewy24
 
-Pluginu nie uruchamiano jeszcze w sandboxie Przelewy24: wszystkie ścieżki są pokryte tylko testami automatycznymi
-(głównie na atrapie API).
-Plugin opiera się na [dokumentacji REST API Przelewy24](https://developers.przelewy24.pl/index.php?pl) (wersja 1.0.18).
-Poniższe punkty nie wynikają z niej wprost:
+Potwierdzone w sandboxie Przelewy24 2026-12-22 (płatności przez publiczny sklep): rejestracja transakcji z Basic Auth,
+w którym loginem jest ID sklepu (posId), płatność zakończona podpisanym powiadomieniem (status `1`
+w `transaction/by/sessionId`, potem `transaction/verify`), przyjęcie przez `transaction/refund` zwrotu zleconego
+z Syliusa oraz transakcja opłacona starym linkiem po anulowaniu płatności w Syliusie, której nie zweryfikowano,
+a płatność pozostała anulowana. Przelewy24 ponowiło powiadomienie o tej niezweryfikowanej transakcji w odstępach
+3, 5 i 15 minut, mimo że na każde powiadomienie odpowiedziano HTTP 200.
 
-- Loginem Basic Auth jest ID sklepu (posId).
-- Status `1` w `transaction/by/sessionId` oznacza „opłacona, niezweryfikowana” i taką transakcję można zweryfikować.
-- `transaction/by/sessionId` dla zarejestrowanej, nieopłaconej transakcji zwraca status `0`; 404 jest podczas
-  sprawdzania statusu traktowane tak samo.
-- Przelewy24 nie wymaga konkretnego kodu HTTP w odpowiedzi na powiadomienie; ponawia powiadomienia do czasu weryfikacji.
+Plugin opiera się na [dokumentacji REST API Przelewy24](https://developers.przelewy24.pl/index.php?pl) (wersja 1.0.18).
+Poniższe punkty nie są jeszcze potwierdzone:
+
+- Powiadomienie o zwrocie zleconym z Syliusa nie przyszło w ciągu 54 minut, więc powiadomienia o zwrotach i końcowy
+  status zwrotu są pokryte tylko testami na atrapie API.
+- `refund/by/orderId` nie było wywoływane na prawdziwym API.
 - Zwroty zlecone w panelu Przelewy24 są zgłaszane na domyślny adres powiadomień o zwrotach, jeśli jest ustawiony.
 - Powiadomienia o zwrotach i lista `refund/by/orderId` zawierają `requestId` zwrotów zleconych w panelu Przelewy24.
   Zwrot z panelu bez `requestId` albo nieobecny w API nie jest zapisywany.
 - Przelewy24 ponawia powiadomienie o zwrocie, na które endpoint odpowiedział HTTP 5xx.
 - Transakcję zarejestrowaną przed zmianą metody płatności w Syliusie nadal można opłacić.
+- Czy `transaction/by/sessionId` dla zarejestrowanej, nieopłaconej transakcji zwraca status `0`, czy 404. Sprawdzenie
+  statusu takiej transakcji w sandboxie zostawiło płatność w stanie `new`, co plugin robi przy obu odpowiedziach.
 - Odpowiedź Przelewy24 na `transaction/by/sessionId` wywołane z danymi innego sprzedawcy. Sprawdzanie statusu pomija
   404 jak nieopłaconą transakcję, a przy każdym innym błędzie kończy się niepowodzeniem. Sprawdzanie statusu transakcji
   zarejestrowanych przez metody Przelewy24 różnych sprzedawców jest pokryte tylko testami jednostkowymi.
@@ -402,7 +407,8 @@ Klasy oznaczone `@internal` (handlery poleceń, ich trait, `Api\Json`) nie są o
 Plugin stosuje wersjonowanie semantyczne. Funkcje są oznaczane jako przestarzałe w wydaniach 1.x i usuwane w 2.0.
 Zob. [CHANGELOG.md](CHANGELOG.md).
 
-Wersja 0.9 poprzedza 1.0, bo pluginu nie potwierdzono jeszcze w sandboxie Przelewy24
+Wersja 0.9 poprzedza 1.0, bo części założeń, w tym powiadomień o zwrotach i zwrotów zleconych w panelu Przelewy24,
+nie potwierdzono jeszcze w sandboxie Przelewy24
 (zob. [Założenia niepotwierdzone jeszcze w sandboxie Przelewy24](#założenia-niepotwierdzone-jeszcze-w-sandboxie-przelewy24)).
 Do wersji 1.0 API i konfiguracja pluginu mogą się zmienić w wydaniu minor. Przed uruchomieniem produkcyjnym przetestuj
 płatności, powiadomienia, anulowanie i zwroty na własnym koncie sandboxowym Przelewy24.
