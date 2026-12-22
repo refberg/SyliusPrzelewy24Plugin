@@ -125,6 +125,33 @@ final class RefundFlowTest extends IntegrationTestCase
         self::assertSame(Refund::STATUS_COMPLETED, $this->details($payment)->refunds()[$refundsUuid]['status'] ?? null);
     }
 
+    public function test_refund_notification_is_taken_from_its_sign_when_przelewy24_refuses_to_list_refunds(): void
+    {
+        $payment = $this->paidPayment();
+        $this->refundInAdmin($payment);
+        $refundsUuid = (string) $this->p24->refunds()[0]['refundsUuid'];
+        // A pending refund in the API would be retried with HTTP 5xx, so HTTP 200 comes only from the signed notification.
+        $this->p24->setRefundApiStatus($refundsUuid, 2);
+        $this->p24->failNextRequest(401, 'Incorrect authentication', '#^/api/v1/refund/by/orderId/#');
+
+        self::assertSame(Response::HTTP_OK, $this->notify($this->p24->refundNotificationBody($refundsUuid, Refund::NOTIFICATION_STATUS_COMPLETED))->getStatusCode());
+
+        self::assertSame(Refund::STATUS_COMPLETED, $this->details($payment)->refunds()[$refundsUuid]['status'] ?? null);
+        self::assertSame('refunded', $this->reloadPayment($payment)->getState());
+    }
+
+    public function test_refund_notification_refused_by_przelewy24_with_http_403_is_retried_without_change(): void
+    {
+        $payment = $this->paidPayment();
+        $this->refundInAdmin($payment);
+        $refundsUuid = (string) $this->p24->refunds()[0]['refundsUuid'];
+        $this->p24->failNextRequest(403, 'Access denied', '#^/api/v1/refund/by/orderId/#');
+
+        $this->client->catchExceptions(true);
+        self::assertGreaterThanOrEqual(500, $this->notify($this->p24->refundNotificationBody($refundsUuid, Refund::NOTIFICATION_STATUS_COMPLETED))->getStatusCode());
+        self::assertSame(Refund::STATUS_PENDING, $this->details($payment)->refunds()[$refundsUuid]['status'] ?? null);
+    }
+
     public function test_refund_notification_with_wrong_sign_is_rejected(): void
     {
         $payment = $this->paidPayment();

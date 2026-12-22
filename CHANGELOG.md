@@ -22,7 +22,10 @@ First release.
   list for the transaction in the payment currency, without `requestId`, or larger than the payment, is not recorded
   either. When the API does not list a refund requested by Sylius or does not show the notified final status yet, the
   notification is retried and nothing changes. Refunds listed without `requestId`, a known status or an amount are
-  skipped.
+  skipped. When the API answers HTTP 401 for `refund/by/orderId` (most likely the service is not enabled for the
+  account; rejected credentials give the same answer and are not told apart), the refund status, amount and currency
+  are taken from the signed notification after checking the payment currency, the paid transaction and the amount of
+  the requested refund.
 - The capture payment request is completed when the notification or the status check finds its transaction paid
   (verified or not); the status check also completes capture requests left processing for transactions that were
   already paid.

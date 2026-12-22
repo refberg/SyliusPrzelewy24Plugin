@@ -18,7 +18,8 @@ It does not use Payum.
 - Przelewy24 payment page (redirect) in the shop checkout and in the Sylius API.
 - Payment state is changed only after the transaction is read from the Przelewy24 API and checked against
   the Sylius payment (sessionId, orderId, amount, currency). The customer's return from Przelewy24 is never
-  treated as proof of payment.
+  treated as proof of payment. Refunds are the exception when the refund list answers HTTP 401: their status is
+  then taken from the signed refund notification.
 - Notifications are verified twice (`sign`, SHA-384 with the CRC key): before Sylius stores them and again
   when they are handled. Notifications of another merchant or shop are rejected.
 - A paid transaction is confirmed with `transaction/verify` only when it completes the payment.
@@ -115,13 +116,12 @@ The plugin calls the API with Basic authentication: the shop ID (posId) as the l
 Add the IP address of your server in the Przelewy24 panel (My account → My data → API data and configuration),
 otherwise the API rejects the requests.
 
-Ask Przelewy24 to enable the `refund/by/orderId` service (`GET /api/v1/refund/by/orderId/{orderId}`) for your account.
-It is not one of the default services (in the sandbox it answered HTTP 401 `Incorrect authentication`), and the plugin
-needs it to record the final status of refunds. Without it, refunds from Sylius are still sent to Przelewy24 and the
-payment becomes `refunded`, but refund notifications fail (HTTP 5xx with the synchronous payment request transport),
-the refund status in the payment details stays `pending`, and refunds made in the Przelewy24 panel are not recorded.
-It is not confirmed that enabling the service removes the 401, nor whether production accounts have it disabled by
-default.
+The `refund/by/orderId` service (`GET /api/v1/refund/by/orderId/{orderId}`) is optional. It is not one of the default
+services (in the sandbox it answered HTTP 401 `Incorrect authentication`); the Przelewy24 account manager enables it.
+With the service, the plugin confirms the status and amount of each notified refund in the API. When the refund list answers HTTP 401,
+the plugin takes them from the signed refund notification (see [Refunds](#refunds)). Przelewy24 also answers HTTP 401
+to rejected credentials and the plugin does not tell the two apart, so with a wrong API key refund notifications are
+also accepted from their `sign` instead of being retried.
 
 The notification URL is sent to Przelewy24 with every transaction and refund, so it does not have to be configured
 in the Przelewy24 panel. It is `https://<your-shop>/payment-methods/<PAYMENT_METHOD_CODE>`. To receive notifications
@@ -276,8 +276,10 @@ gateway) is skipped with a warning in the log, and the other transactions are st
 Notifications with a missing or invalid `sign`, or of another merchant or shop, get HTTP 400 and are not stored.
 Notifications for unknown transactions get HTTP 404. When the Przelewy24 API cannot be reached or rejects the plugin
 credentials (HTTP 401/403), or does not list a notified refund requested by Sylius or its final status yet, the endpoint
-answers with HTTP 5xx. This works only with a synchronous payment request transport (`sync://`, the Sylius default):
-with an asynchronous transport the endpoint answers HTTP 200 before the notification is handled, so Przelewy24 does not
+answers with HTTP 5xx. HTTP 401 from the refund list is the exception: the refund is then taken from the signed
+notification (see [Refunds](#refunds)), while HTTP 401/403 from other calls still gives HTTP 5xx. Retrying works only
+with a synchronous payment request transport (`sync://`, the Sylius default): with an asynchronous transport the
+endpoint answers HTTP 200 before the notification is handled, so Przelewy24 does not
 retry. Messenger then retries only these errors (not payment requests marked as failed), according to the
 `retry_strategy` of the `payment_request` transport, and sends the message to the `payment_request_failed` failure
 transport. That transport is `sync://` by default (`SYLIUS_MESSENGER_TRANSPORT_PAYMENT_REQUEST_FAILED_DSN`), which
@@ -294,20 +296,29 @@ payment request ID and `refundsUuid` the same ID without dashes, so a redelivere
 ("Request already exists") instead of creating a second refund. The final refund status (completed or rejected) arrives
 in a refund notification and is stored in the payment details.
 
-After verifying the `sign` of a refund notification, the plugin reads the refunds of the transaction from the Przelewy24
-API (`GET /api/v1/refund/by/orderId/{orderId}`) and takes the status and amount of the refund with the same `requestId`
-from there, not from the notification body. The notification payment request fails and nothing changes when the
-amount, currency or final status in the API differs from the signed notification, when the amount differs from the
-refund requested by Sylius, or when the API does not list a refund made in the Przelewy24 panel for the transaction in
-the payment currency. When the API does not list a refund requested by Sylius yet, or still shows it as pending, the
-endpoint answers with HTTP 5xx and changes nothing, so the notification is retried. Refunds that the API lists without
-`requestId`, a known status or an amount are skipped (the last two with a warning in the log) and count as not listed: a skipped refund requested by Sylius
-is retried until the retries run out, so check the log for the warning and the refund in the Przelewy24 panel.
+After verifying the `sign` of a refund notification, when the `refund/by/orderId` service is enabled, the plugin reads
+the refunds of the transaction from the Przelewy24 API (`GET /api/v1/refund/by/orderId/{orderId}`) and takes the status
+and amount of the refund with the same `requestId` from there, not from the notification body. The notification payment
+request fails and nothing changes when the amount, currency or final status in the API differs from the signed
+notification, when the amount differs from the refund requested by Sylius, or when the API does not list a refund made
+in the Przelewy24 panel for the transaction in the payment currency. When the API does not list a refund requested by
+Sylius yet, or still shows it as pending, the endpoint answers with HTTP 5xx and changes nothing, so the notification is
+retried. Refunds that the API lists without `requestId`, a known status or an amount are skipped (the last two with a
+warning in the log) and count as not listed: a skipped refund requested by Sylius is retried until the retries run out,
+so check the log for the warning and the refund in the Przelewy24 panel.
 
-Reading the refunds needs the `refund/by/orderId` service enabled for the Przelewy24 account (see
-[Configuration](#configuration)). When the API rejects the plugin credentials (HTTP 401/403), the notification fails
-(HTTP 5xx with the synchronous payment request transport) and changes nothing, so the refund status in the payment
-details stays `pending`.
+When the API refuses to list the refunds with HTTP 401 (most likely the service is not enabled for the account, see
+[Configuration](#configuration); rejected credentials give the same answer and are not told apart), the plugin takes the
+status, amount and currency of the refund from the signed notification, whose `sign` covers them, and logs a warning.
+The notification payment request fails and nothing changes when the notification currency differs from the payment
+currency, when the notification is not for the paid transaction (`sessionId` and `orderId`), or when the amount differs
+from the refund requested by Sylius. This applies also to a refund made in the Przelewy24 panel. With the API, a panel
+refund that is not for the paid transaction is only ignored with a warning in the log and its notification payment
+request completes. A
+panel refund that passes these checks is then recorded as described in [Refunds made in the Przelewy24
+panel](#refunds-made-in-the-przelewy24-panel), with the notified amount. Any other error of the refund list, including
+HTTP 403, fails the notification (HTTP 5xx with the synchronous payment request transport) and changes nothing, so the
+refund status in the payment details stays `pending`.
 
 When refunds made in the Przelewy24 panel already cover the whole payment, the plugin does not call Przelewy24 and
 completes the refund payment request.
@@ -345,7 +356,8 @@ and the next run finishes them. A paid payment protects the order from that run.
 ### Refunds made in the Przelewy24 panel
 
 A signed refund notification for a refund that Sylius did not request is recorded in the payment details with the
-`external` flag, unless its amount read from the Przelewy24 API is larger than the payment or its `requestId` is already
+`external` flag, unless its amount read from the Przelewy24 API (or from the signed notification when the API refuses to
+list refunds with HTTP 401) is larger than the payment or its `requestId` is already
 recorded (`requestId` is not covered by the `sign`). When completed refunds cover the whole payment amount, the payment
 is moved to `refunded` without sending another refund to Przelewy24. Partial refunds only show up in the payment
 details, because Sylius has no state for them.
@@ -353,8 +365,8 @@ details, because Sylius has no state for them.
 Because Przelewy24 does not sign `requestId`, the plugin cannot tell apart panel refunds of the same transaction with
 the same amount, currency and status. An intercepted signed notification resent with another `requestId` can at most leave
 a refund unrecorded (the recorded refunds are then lower than in Przelewy24). It never records a refund twice, never
-records more than Przelewy24 lists, and never takes over a refund requested by Sylius, whose `requestId` is read from
-the payment details.
+records more than Przelewy24 lists (when the `refund/by/orderId` service is enabled), and never takes over a refund
+requested by Sylius, whose `requestId` is read from the payment details.
 
 ## Assumptions not yet confirmed in the Przelewy24 sandbox
 
@@ -377,7 +389,10 @@ These points are not confirmed yet:
   `transaction/refund` and `transaction/by/sessionId`. The Przelewy24 documentation (section "Adres IP i domyślne Web
   Service") lists only TransactionRegister, TransactionVerify, TransactionRefund, PaymentsMethods and
   GetTransactionBySessionId as default services; other services are enabled by the Przelewy24 account manager
-  (see [Configuration](#configuration)).
+  (see [Configuration](#configuration)). It is not confirmed that enabling the service removes the 401, nor whether
+  production accounts have it disabled by default.
+- The refund status taken from the signed notification after HTTP 401 from the refund list is covered by tests against
+  the fake API only: no refund notification arrived in the sandbox.
 - Refunds made in the Przelewy24 panel are notified to the default refund notification URL, when it is set.
 - Refund notifications and the `refund/by/orderId` list carry the `requestId` of refunds made in the Przelewy24 panel.
   A panel refund without `requestId`, or not listed by the API, is not recorded.

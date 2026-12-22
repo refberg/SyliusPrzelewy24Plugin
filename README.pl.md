@@ -18,6 +18,8 @@ Nie używa Payum.
 - Strona płatności Przelewy24 (przekierowanie) w checkoucie sklepu i w API Syliusa.
 - Stan płatności zmienia się tylko po odczycie transakcji z API Przelewy24 i porównaniu jej z płatnością
   w Syliusie (sessionId, orderId, kwota, waluta). Powrót klienta z Przelewy24 nigdy nie jest dowodem zapłaty.
+  Wyjątkiem są zwroty, gdy lista zwrotów odpowiada HTTP 401: ich status jest wtedy brany z podpisanego powiadomienia
+  o zwrocie.
 - Podpis powiadomień (`sign`, SHA-384 z kluczem CRC) jest sprawdzany dwa razy: zanim Sylius je zapisze i podczas
   obsługi. Powiadomienia innego sprzedawcy lub sklepu są odrzucane.
 - Opłacona transakcja jest potwierdzana (`transaction/verify`) tylko wtedy, gdy kończy płatność. Przelewy24 rozlicza
@@ -111,13 +113,12 @@ Klucz CRC i klucz do raportów nie są już nigdy wyświetlane po zapisaniu. Zos
 Plugin łączy się z API przez Basic Auth: loginem jest ID sklepu (posId), hasłem klucz do raportów. Dodaj adres IP
 serwera w panelu Przelewy24 (Moje konto → Moje dane → Dane API i konfiguracja), inaczej API odrzuci zapytania.
 
-Poproś Przelewy24 o włączenie dla konta usługi `refund/by/orderId` (`GET /api/v1/refund/by/orderId/{orderId}`). Nie
-należy do usług domyślnych (w sandboxie odpowiedziała HTTP 401 `Incorrect authentication`), a plugin potrzebuje jej,
-żeby zapisać końcowy status zwrotów. Bez niej zwroty z Syliusa nadal trafiają do Przelewy24 i płatność przechodzi
-na `refunded`, ale obsługa powiadomień o zwrotach kończy się błędem (HTTP 5xx przy synchronicznym transporcie payment
-requestów), status zwrotu w szczegółach płatności zostaje `pending`, a zwroty zlecone w panelu Przelewy24 nie są
-zapisywane. Nie jest potwierdzone, że włączenie usługi usuwa odpowiedź 401, ani czy konta produkcyjne mają ją domyślnie
-wyłączoną.
+Usługa `refund/by/orderId` (`GET /api/v1/refund/by/orderId/{orderId}`) jest opcjonalna. Nie należy do usług domyślnych
+(w sandboxie odpowiedziała HTTP 401 `Incorrect authentication`); włącza ją opiekun klienta Przelewy24. Z tą usługą
+plugin potwierdza status i kwotę każdego zgłoszonego zwrotu w API. Gdy lista zwrotów odpowiada HTTP 401, bierze je z podpisanego
+powiadomienia o zwrocie (zob. [Zwroty](#zwroty)). Przelewy24 odpowiada HTTP 401 także przy odrzuconych danych
+dostępowych, a plugin tych przypadków nie rozróżnia, więc przy błędnym kluczu API powiadomienia o zwrotach również są
+przyjmowane na podstawie `sign` zamiast ponawiane.
 
 Adres powiadomień jest wysyłany do Przelewy24 z każdą transakcją i każdym zwrotem, więc nie trzeba go ustawiać w panelu
 Przelewy24. Ma postać `https://<twój-sklep>/payment-methods/<KOD_METODY_PŁATNOŚCI>`. Aby dostawać powiadomienia
@@ -270,11 +271,12 @@ sprawdzane dalej.
 Powiadomienia bez poprawnego `sign` albo innego sprzedawcy lub sklepu dostają HTTP 400 i nie są zapisywane.
 Powiadomienia o nieznanych transakcjach dostają HTTP 404. Gdy API Przelewy24 jest niedostępne albo odrzuca dane
 dostępowe pluginu (HTTP 401/403) albo nie pokazuje jeszcze zgłoszonego zwrotu zleconego w Syliusie lub jego końcowego
-statusu, endpoint odpowiada HTTP 5xx. Działa to tylko przy synchronicznym transporcie payment requestów (`sync://`,
-domyślnym w Syliusie): przy transporcie asynchronicznym endpoint odpowiada HTTP 200 przed obsługą powiadomienia, więc
-Przelewy24 go nie ponawia. Messenger ponawia wtedy tylko te błędy (nie payment requesty oznaczone jako nieudane),
-zgodnie z `retry_strategy` transportu `payment_request`, a potem wysyła wiadomość do transportu błędów
-`payment_request_failed`. Ten transport to domyślnie `sync://`
+statusu, endpoint odpowiada HTTP 5xx. Wyjątkiem jest HTTP 401 z listy zwrotów: zwrot jest wtedy brany z podpisanego
+powiadomienia (zob. [Zwroty](#zwroty)), a HTTP 401/403 z innych wywołań nadal daje HTTP 5xx. Ponawianie działa tylko
+przy synchronicznym transporcie payment requestów (`sync://`, domyślnym w Syliusie): przy transporcie asynchronicznym
+endpoint odpowiada HTTP 200 przed obsługą powiadomienia, więc Przelewy24 go nie ponawia. Messenger ponawia wtedy tylko
+te błędy (nie payment requesty oznaczone jako nieudane), zgodnie z `retry_strategy` transportu `payment_request`, a
+potem wysyła wiadomość do transportu błędów `payment_request_failed`. Ten transport to domyślnie `sync://`
 (`SYLIUS_MESSENGER_TRANSPORT_PAYMENT_REQUEST_FAILED_DSN`), który obsługuje wiadomość jeszcze raz zamiast ją zachować;
 ustaw trwały transport, żeby zachować nieudane wiadomości, i ponów je przez `messenger:failed:retry
 --transport=payment_request_failed`. Przelewy24 powtarza też powiadomienie (po 3, 5, 15, 30, 60, 150 i 450 minutach),
@@ -288,20 +290,28 @@ zwrotu, a `refundsUuid` to samo ID bez myślników, więc ponownie dostarczone �
 exists”) zamiast tworzyć drugi zwrot. Końcowy status zwrotu (wykonany lub odrzucony) przychodzi w powiadomieniu o zwrocie
 i jest zapisywany w szczegółach płatności.
 
-Po weryfikacji `sign` powiadomienia o zwrocie plugin odczytuje zwroty transakcji z API Przelewy24
-(`GET /api/v1/refund/by/orderId/{orderId}`) i bierze status oraz kwotę zwrotu o tym samym `requestId` stamtąd, a nie
-z treści powiadomienia. Payment request powiadomienia kończy się niepowodzeniem i nic się nie zmienia, gdy kwota,
-waluta albo końcowy status w API różnią się od podpisanego powiadomienia, gdy kwota różni się od zwrotu zleconego
-w Syliusie albo gdy API nie pokazuje zwrotu zleconego w panelu Przelewy24 dla tej transakcji w walucie płatności.
-Gdy API jeszcze nie pokazuje zwrotu zleconego w Syliusie albo pokazuje go jako oczekujący, endpoint odpowiada HTTP 5xx
-i niczego nie zmienia, więc powiadomienie zostanie ponowione. Zwroty, które API pokazuje bez `requestId`,
-znanego statusu albo kwoty, są pomijane (dwa ostatnie przypadki z ostrzeżeniem w logu) i liczą się jak niepokazane: pominięty zwrot zlecony
-w Syliusie jest ponawiany do wyczerpania prób, więc sprawdź ostrzeżenie w logu i zwrot w panelu Przelewy24.
+Po weryfikacji `sign` powiadomienia o zwrocie, gdy usługa `refund/by/orderId` jest włączona, plugin odczytuje zwroty
+transakcji z API Przelewy24 (`GET /api/v1/refund/by/orderId/{orderId}`) i bierze status oraz kwotę zwrotu o tym samym
+`requestId` stamtąd, a nie z treści powiadomienia. Payment request powiadomienia kończy się niepowodzeniem i nic się nie
+zmienia, gdy kwota, waluta albo końcowy status w API różnią się od podpisanego powiadomienia, gdy kwota różni się od
+zwrotu zleconego w Syliusie albo gdy API nie pokazuje zwrotu zleconego w panelu Przelewy24 dla tej transakcji w walucie
+płatności. Gdy API jeszcze nie pokazuje zwrotu zleconego w Syliusie albo pokazuje go jako oczekujący, endpoint odpowiada
+HTTP 5xx i niczego nie zmienia, więc powiadomienie zostanie ponowione. Zwroty, które API pokazuje bez `requestId`,
+znanego statusu albo kwoty, są pomijane (dwa ostatnie przypadki z ostrzeżeniem w logu) i liczą się jak niepokazane:
+pominięty zwrot zlecony w Syliusie jest ponawiany do wyczerpania prób, więc sprawdź ostrzeżenie w logu i zwrot w panelu
+Przelewy24.
 
-Odczyt zwrotów wymaga usługi `refund/by/orderId` włączonej dla konta Przelewy24 (zob. [Konfiguracja](#konfiguracja)).
-Gdy API odrzuca dane dostępowe pluginu (HTTP 401/403), obsługa powiadomienia kończy się błędem (HTTP 5xx przy
-synchronicznym transporcie payment requestów) i niczego nie zmienia, więc status zwrotu w szczegółach płatności zostaje
-`pending`.
+Gdy API odmawia odczytu zwrotów z HTTP 401 (najpewniej usługa nie jest włączona dla konta, zob.
+[Konfiguracja](#konfiguracja); odrzucone dane dostępowe dają tę samą odpowiedź i plugin ich nie rozróżnia), plugin
+bierze status, kwotę i walutę zwrotu z podpisanego powiadomienia, którego `sign` je obejmuje, i zapisuje ostrzeżenie w
+logu. Payment request powiadomienia kończy się niepowodzeniem i nic się nie zmienia, gdy waluta powiadomienia różni się
+od waluty płatności, gdy powiadomienie nie dotyczy opłaconej transakcji (`sessionId` i `orderId`) albo gdy kwota różni
+się od zwrotu zleconego w Syliusie. Dotyczy to także zwrotu zleconego w panelu Przelewy24. Przy odczycie z API zwrot
+z panelu, który nie dotyczy opłaconej transakcji, jest tylko pomijany z ostrzeżeniem w logu, a payment request
+powiadomienia kończy się powodzeniem. Zwrot z panelu, który przejdzie te kontrole, jest dalej zapisywany jak w [Zwroty zlecone w panelu
+Przelewy24](#zwroty-zlecone-w-panelu-przelewy24), z kwotą z powiadomienia. Każdy inny błąd listy zwrotów, także HTTP
+403, kończy obsługę powiadomienia błędem (HTTP 5xx przy synchronicznym transporcie payment requestów) i niczego nie
+zmienia, więc status zwrotu w szczegółach płatności zostaje `pending`.
 
 Gdy zwroty zlecone w panelu Przelewy24 pokrywają już całą płatność, plugin nie wywołuje Przelewy24 i kończy payment
 request zwrotu.
@@ -337,7 +347,8 @@ dokończy. Przed tym uruchomieniem chroni zamówienie opłacona płatność.
 ### Zwroty zlecone w panelu Przelewy24
 
 Podpisane powiadomienie o zwrocie, którego Sylius nie zlecał, jest zapisywane w szczegółach płatności z flagą `external`,
-chyba że jego kwota odczytana z API Przelewy24 przekracza kwotę płatności albo jego `requestId` jest już zapisany
+chyba że jego kwota odczytana z API Przelewy24 (albo z podpisanego powiadomienia, gdy API odmawia odczytu zwrotów
+z HTTP 401) przekracza kwotę płatności albo jego `requestId` jest już zapisany
 (`sign` nie obejmuje `requestId`).
 Gdy wykonane zwroty pokryją całą kwotę płatności, płatność przechodzi w stan `refunded` bez wysyłania kolejnego zwrotu
 do Przelewy24. Częściowe zwroty widać tylko w szczegółach płatności, bo Sylius nie ma dla nich stanu.
@@ -345,7 +356,8 @@ do Przelewy24. Częściowe zwroty widać tylko w szczegółach płatności, bo S
 Przelewy24 nie podpisuje `requestId`, więc plugin nie rozróżnia zwrotów z panelu tej samej transakcji o tej samej
 kwocie, walucie i statusie. Przechwycone podpisane powiadomienie wysłane ponownie z innym `requestId` może co najwyżej
 sprawić, że jakiś zwrot nie zostanie zapisany (zapisane zwroty są wtedy niższe niż w Przelewy24). Nigdy nie zapisuje
-zwrotu dwa razy, nie zapisuje więcej, niż pokazuje Przelewy24, i nie przejmuje zwrotu zleconego w Syliusie, którego
+zwrotu dwa razy, nie zapisuje więcej, niż pokazuje Przelewy24 (gdy usługa `refund/by/orderId` jest włączona),
+i nie przejmuje zwrotu zleconego w Syliusie, którego
 `requestId` jest brany ze szczegółów płatności.
 
 ## Założenia niepotwierdzone jeszcze w sandboxie Przelewy24
@@ -369,6 +381,9 @@ Poniższe punkty nie są jeszcze potwierdzone:
   `transaction/refund` i `transaction/by/sessionId`. Dokumentacja Przelewy24 (sekcja „Adres IP i domyślne Web
   Service”) podaje jako usługi domyślne tylko TransactionRegister, TransactionVerify, TransactionRefund, PaymentsMethods
   i GetTransactionBySessionId; inne usługi włącza opiekun klienta Przelewy24 (zob. [Konfiguracja](#konfiguracja)).
+  Nie jest potwierdzone, że włączenie usługi usuwa odpowiedź 401, ani czy konta produkcyjne mają ją domyślnie wyłączoną.
+- Status zwrotu brany z podpisanego powiadomienia po HTTP 401 z listy zwrotów jest pokryty tylko testami na atrapie
+  API: w sandboxie nie przyszło żadne powiadomienie o zwrocie.
 - Zwroty zlecone w panelu Przelewy24 są zgłaszane na domyślny adres powiadomień o zwrotach, jeśli jest ustawiony.
 - Powiadomienia o zwrotach i lista `refund/by/orderId` zawierają `requestId` zwrotów zleconych w panelu Przelewy24.
   Zwrot z panelu bez `requestId` albo nieobecny w API nie jest zapisywany.
