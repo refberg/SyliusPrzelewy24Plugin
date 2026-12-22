@@ -5,6 +5,8 @@ and removed in 2.0.
 
 ## Unreleased
 
+## 1.0.1 (2026-12-22)
+
 ### Fixed
 
 - A `status` payment request created through the API with a different payment method than the one that registered the
