@@ -129,6 +129,22 @@ final class CancelAndExternalRefundTest extends IntegrationTestCase
         self::assertTrue(self::at($requests[0]->getResponseData(), 'covered_by_external_refunds'));
     }
 
+    public function test_panel_refund_is_recorded_from_its_sign_when_przelewy24_refuses_to_list_refunds(): void
+    {
+        $payment = $this->paidPayment();
+        $refundsUuid = $this->p24->createPanelRefund($this->p24->lastSessionId(), 1500);
+        // A pending refund in the API would be retried with HTTP 5xx, so HTTP 200 comes only from the signed notification.
+        $this->p24->setRefundApiStatus($refundsUuid, 2);
+        $this->p24->failNextRequest(401, 'Incorrect authentication', '#^/api/v1/refund/by/orderId/#');
+
+        self::assertSame(Response::HTTP_OK, $this->notify($this->p24->refundNotificationBody($refundsUuid, Refund::NOTIFICATION_STATUS_COMPLETED))->getStatusCode());
+
+        self::assertSame('refunded', $this->reloadPayment($payment)->getState());
+        $details = $this->details($payment);
+        self::assertSame(1500, $details->completedRefundAmount());
+        self::assertTrue(self::at($details->refunds(), $refundsUuid, 'external'));
+    }
+
     public function test_partial_refund_made_in_the_przelewy24_panel_is_only_recorded(): void
     {
         $payment = $this->paidPayment();

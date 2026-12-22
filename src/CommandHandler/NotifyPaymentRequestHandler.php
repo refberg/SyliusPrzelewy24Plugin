@@ -25,6 +25,7 @@ use Sylius\Component\Core\Model\PaymentInterface;
 use Sylius\Component\Payment\Model\PaymentRequestInterface;
 use Sylius\Component\Payment\PaymentTransitions;
 use Sylius\Component\Payment\Repository\PaymentRequestRepositoryInterface;
+use function in_array;
 
 /**
  * Handles a Przelewy24 notification stored by Sylius' notify endpoint.
@@ -34,11 +35,14 @@ use Sylius\Component\Payment\Repository\PaymentRequestRepositoryInterface;
  * the payment backwards. The payment is matched by the sessionId recorded in its details, not by its
  * current payment method.
  *
- * Refund notifications only identify the refund: its status and amount are read from the Przelewy24 API.
+ * Refund notifications only identify the refund: its status and amount are read from the Przelewy24 API. When the API
+ * refuses to list refunds with HTTP 401 (most likely the service is not enabled for the account, but rejected
+ * credentials give the same answer and are not told apart), they are taken from the signed notification instead, once
+ * it matches the paid transaction and the requested refund.
  *
- * Transient API failures, rejected plugin credentials (HTTP 401/403) and a final refund status not yet shown by the
- * Przelewy24 API are rethrown, so the notification is retried (by Przelewy24 after HTTP 5xx with a sync:// payment
- * request transport, or by Messenger with an asynchronous one).
+ * Transient API failures, rejected plugin credentials (HTTP 401/403, except the refund list's 401) and a final refund
+ * status not yet shown by the Przelewy24 API are rethrown, so the notification is retried (by Przelewy24 after HTTP 5xx
+ * with a sync:// payment request transport, or by Messenger with an asynchronous one).
  *
  * @internal
  */
@@ -140,7 +144,8 @@ final readonly class NotifyPaymentRequestHandler
 
     /**
      * The refund read from the Przelewy24 API, when it matches the signed notification. Otherwise the payment request
-     * is failed, or the notification is retried while the API has not caught up with it.
+     * is failed, or the notification is retried while the API has not caught up with it. When the API refuses to list
+     * refunds with HTTP 401, the refund is taken from the signed notification.
      *
      * @throws Przelewy24ApiException
      */
@@ -165,6 +170,9 @@ final readonly class NotifyPaymentRequestHandler
         try {
             $refund = $this->synchronizer->retrieveRefund($payment, $notification->orderId, $requestId, $credentials);
         } catch (Przelewy24ApiException $exception) {
+            if (401 === $exception->getHttpStatusCode()) {
+                return $this->refundFromSignedNotification($paymentRequest, $notification, $refundsUuid, $requestId, $details, $payment, $known, $context);
+            }
             if (!$known || !$exception->isNotFound()) {
                 $this->failOrRethrow($paymentRequest, $exception);
 
@@ -215,6 +223,38 @@ final readonly class NotifyPaymentRequestHandler
         }
 
         return $refund;
+    }
+
+    /**
+     * @param array<string, mixed> $context
+     */
+    private function refundFromSignedNotification(
+        PaymentRequestInterface $paymentRequest,
+        Notification $notification,
+        string $refundsUuid,
+        string $requestId,
+        PaymentDetails $details,
+        PaymentInterface $payment,
+        bool $known,
+        array $context,
+    ): ?RefundListed {
+        $status = $notification->refundStatus;
+        if (
+            !in_array($status, [Refund::STATUS_COMPLETED, Refund::STATUS_REJECTED], true) ||
+            $notification->currency !== $payment->getCurrencyCode() ||
+            $notification->sessionId !== $details->getCompletedSessionId() ||
+            $notification->orderId !== $details->getOrderId($notification->sessionId) ||
+            ($known && $notification->amount !== $details->getRefundAmount($refundsUuid))
+        ) {
+            $this->logger->warning('Ignored Przelewy24 refund notification that does not match the payment or the requested refund.', $context + ['notified_status' => $status, 'notified_amount' => $notification->amount]);
+            $this->failRequest($paymentRequest, 'The signed Przelewy24 refund notification does not match the payment or the requested refund.');
+
+            return null;
+        }
+
+        $this->logger->warning('Przelewy24 answered HTTP 401 to refund/by/orderId; the refund status is taken from the signed notification.', $context);
+
+        return new RefundListed($requestId, $status, $notification->amount, $notification->currency);
     }
 
     /**

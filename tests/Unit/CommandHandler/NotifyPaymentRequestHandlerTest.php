@@ -131,7 +131,6 @@ final class NotifyPaymentRequestHandlerTest extends TestCase
 
     #[TestWith([500, true])]
     #[TestWith([503, true])]
-    #[TestWith([401, true])]
     #[TestWith([403, true])]
     #[TestWith([400, false])]
     public function test_refund_read_error_follows_the_retry_policy(int $httpStatus, bool $rethrown): void
@@ -404,6 +403,134 @@ final class NotifyPaymentRequestHandlerTest extends TestCase
     }
 
     /**
+     * @param Refund::STATUS_COMPLETED|Refund::STATUS_REJECTED $status
+     */
+    #[TestWith([Refund::STATUS_COMPLETED, PaymentInterface::STATE_REFUNDED])]
+    #[TestWith([Refund::STATUS_REJECTED, PaymentInterface::STATE_COMPLETED])]
+    public function test_refund_of_sylius_is_taken_from_the_signed_notification_when_the_api_refuses_to_list_refunds(string $status, string $paymentState): void
+    {
+        $logger = new MemoryLogger();
+        [$handler, $paymentRequest, $payment] = $this->refundHandler(self::refundListUnauthorized(), self::refundNotification('uuid-1', null, $status), logger: $logger);
+        self::recordRefund($payment);
+
+        $handler(new NotifyPaymentRequest(self::HASH));
+
+        self::assertSame(['type' => Notification::TYPE_REFUND, 'refunds_uuid' => 'uuid-1', 'refund_status' => $status], $paymentRequest->getResponseData());
+        self::assertSame($status, PaymentDetails::of($payment)->refunds()['uuid-1']['status'] ?? null);
+        self::assertSame($paymentState, $payment->getState());
+        self::assertSame([
+            'level' => 'warning',
+            'message' => 'Przelewy24 answered HTTP 401 to refund/by/orderId; the refund status is taken from the signed notification.',
+            'context' => ['payment_id' => 42, 'session_id' => 's-1', 'p24_order_id' => 1001, 'refunds_uuid' => 'uuid-1', 'request_id' => 'request-1'],
+        ], $logger->records[0] ?? null);
+    }
+
+    #[TestWith(['s-1', 1001, 1000, 'PLN', Refund::STATUS_COMPLETED])]
+    #[TestWith(['s-1', 1001, 1500, 'EUR', Refund::STATUS_COMPLETED])]
+    #[TestWith(['s-1', 1002, 1500, 'PLN', Refund::STATUS_COMPLETED])]
+    #[TestWith(['s-2', 1002, 1500, 'PLN', Refund::STATUS_COMPLETED])]
+    #[TestWith(['s-1', 1001, 1500, 'PLN', null])]
+    public function test_signed_refund_notification_that_does_not_match_the_payment_or_the_requested_refund_fails_without_changes(
+        string $sessionId,
+        int $orderId,
+        int $amount,
+        string $currency,
+        ?string $status,
+    ): void {
+        $logger = new MemoryLogger();
+        $notification = new Notification(Notification::TYPE_REFUND, $sessionId, $orderId, $amount, $currency, 'uuid-1', $status);
+        [$handler, $paymentRequest, $payment] = $this->refundHandler(self::refundListUnauthorized(), $notification, logger: $logger);
+        $details = PaymentDetails::of($payment);
+        $details->recordTransaction(new Transaction('s-2', 1002, Transaction::STATUS_PAYMENT_MADE, 1500, 'PLN'));
+        $details->save();
+        self::recordRefund($payment);
+        $before = PaymentDetails::of($payment)->refunds();
+
+        $handler(new NotifyPaymentRequest(self::HASH));
+
+        self::assertSame(PaymentRequestInterface::STATE_FAILED, $paymentRequest->getState());
+        self::assertSame(['error' => 'The signed Przelewy24 refund notification does not match the payment or the requested refund.'], $paymentRequest->getResponseData());
+        self::assertSame($before, PaymentDetails::of($payment)->refunds());
+        self::assertSame(PaymentInterface::STATE_COMPLETED, $payment->getState());
+        self::assertSame([[
+            'level' => 'warning',
+            'message' => 'Ignored Przelewy24 refund notification that does not match the payment or the requested refund.',
+            'context' => [
+                'payment_id' => 42,
+                'session_id' => $sessionId,
+                'p24_order_id' => $orderId,
+                'refunds_uuid' => 'uuid-1',
+                'request_id' => 'request-1',
+                'notified_status' => $status,
+                'notified_amount' => $amount,
+            ],
+        ]], $logger->records);
+    }
+
+    public function test_refund_made_outside_sylius_is_recorded_from_the_signed_notification_when_the_api_refuses_to_list_refunds(): void
+    {
+        [$handler, $paymentRequest, $payment] = $this->refundHandler(self::refundListUnauthorized(), self::refundNotification('panel-1', 'panel-request-1'));
+
+        $handler(new NotifyPaymentRequest(self::HASH));
+
+        self::assertSame(PaymentRequestInterface::STATE_COMPLETED, $paymentRequest->getState());
+        self::assertSame(
+            ['panel-1' => ['request_id' => 'panel-request-1', 'status' => Refund::STATUS_COMPLETED, 'amount' => 1500, 'currency' => 'PLN', 'external' => true]],
+            PaymentDetails::of($payment)->refunds(),
+        );
+        self::assertSame(PaymentInterface::STATE_REFUNDED, $payment->getState());
+    }
+
+    #[TestWith([2000, 'panel-request-1'])]
+    #[TestWith([1500, 'request-1'])]
+    public function test_refund_made_outside_sylius_from_the_signed_notification_over_the_payment_or_with_a_recorded_request_id_is_ignored(
+        int $amount,
+        string $requestId,
+    ): void {
+        $logger = new MemoryLogger();
+        [$handler, $paymentRequest, $payment] = $this->refundHandler(self::refundListUnauthorized(), self::refundNotification('panel-1', $requestId, amount: $amount), logger: $logger);
+        self::recordRefund($payment);
+
+        $handler(new NotifyPaymentRequest(self::HASH));
+
+        self::assertSame(PaymentRequestInterface::STATE_COMPLETED, $paymentRequest->getState());
+        self::assertSame(['uuid-1'], array_keys(PaymentDetails::of($payment)->refunds()));
+        self::assertSame(PaymentInterface::STATE_COMPLETED, $payment->getState());
+        self::assertContains('Ignored Przelewy24 refund notification that does not match the paid transaction.', array_column($logger->records, 'message'));
+    }
+
+    public function test_duplicate_signed_refund_notification_records_the_refund_once_when_the_api_refuses_to_list_refunds(): void
+    {
+        $synchronizer = self::refundListUnauthorized();
+        $stateMachine = new PaymentStateMachine();
+        [$handler, , $payment, $method] = $this->refundHandler($synchronizer, self::refundNotification('panel-1', 'panel-request-1'), stateMachine: $stateMachine);
+        [$duplicate] = $this->refundHandler($synchronizer, self::refundNotification('panel-1', 'panel-request-1'), $method, $payment, $stateMachine);
+
+        $handler(new NotifyPaymentRequest(self::HASH));
+        $before = PaymentDetails::of($payment)->refunds();
+        $duplicate(new NotifyPaymentRequest(self::HASH));
+
+        self::assertSame($before, PaymentDetails::of($payment)->refunds());
+        self::assertSame(PaymentInterface::STATE_REFUNDED, $payment->getState());
+        self::assertCount(1, array_filter($stateMachine->applied, static fn (array $applied): bool => PaymentTransitions::TRANSITION_REFUND === $applied[1]));
+    }
+
+    public function test_rejected_signed_refund_notification_after_a_completed_one_keeps_the_refund_completed(): void
+    {
+        $synchronizer = self::refundListUnauthorized();
+        $stateMachine = new PaymentStateMachine();
+        [$completed, , $payment, $method] = $this->refundHandler($synchronizer, self::refundNotification('uuid-1', null), stateMachine: $stateMachine);
+        [$rejected] = $this->refundHandler($synchronizer, self::refundNotification('uuid-1', null, Refund::STATUS_REJECTED), $method, $payment, $stateMachine);
+        self::recordRefund($payment);
+
+        $completed(new NotifyPaymentRequest(self::HASH));
+        $rejected(new NotifyPaymentRequest(self::HASH));
+
+        self::assertSame(Refund::STATUS_COMPLETED, PaymentDetails::of($payment)->refunds()['uuid-1']['status'] ?? null);
+        self::assertSame(PaymentInterface::STATE_REFUNDED, $payment->getState());
+    }
+
+    /**
      * @return array{NotifyPaymentRequestHandler, PaymentRequestInterface, Payment, PaymentMethod}
      */
     private function refundHandler(
@@ -435,6 +562,14 @@ final class NotifyPaymentRequestHandlerTest extends TestCase
         );
 
         return [$handler, $paymentRequest, $payment, $method];
+    }
+
+    private static function refundListUnauthorized(): PaymentSynchronizerInterface
+    {
+        $synchronizer = self::createStub(PaymentSynchronizerInterface::class);
+        $synchronizer->method('retrieveRefund')->willThrowException(new Przelewy24ApiException('Reading Przelewy24 refunds failed (HTTP 401).', 401));
+
+        return $synchronizer;
     }
 
     private static function refundNotification(string $refundsUuid, ?string $requestId, string $status = Refund::STATUS_COMPLETED, int $amount = 1500): Notification
