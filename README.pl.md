@@ -62,11 +62,10 @@ adaptera winzou (`winzou_state_machine` w `sylius_state_machine_abstraction.grap
 
 ## Instalacja
 
-1. Dodaj repozytorium GitHuba (wersja 0.9 nie jest opublikowana w Packagist) i zainstaluj pakiet:
+1. Zainstaluj pakiet:
 
    ```bash
-   composer config repositories.refberg-sylius-przelewy24-plugin vcs https://github.com/refberg/SyliusPrzelewy24Plugin
-   composer require refberg/sylius-przelewy24-plugin:^0.9
+   composer require refberg/sylius-przelewy24-plugin
    ```
 
 2. Zarejestruj bundle w `config/bundles.php`, jeśli Symfony Flex tego nie zrobił:
@@ -111,6 +110,14 @@ Klucz CRC i klucz do raportów nie są już nigdy wyświetlane po zapisaniu. Zos
 
 Plugin łączy się z API przez Basic Auth: loginem jest ID sklepu (posId), hasłem klucz do raportów. Dodaj adres IP
 serwera w panelu Przelewy24 (Moje konto → Moje dane → Dane API i konfiguracja), inaczej API odrzuci zapytania.
+
+Poproś Przelewy24 o włączenie dla konta usługi `refund/by/orderId` (`GET /api/v1/refund/by/orderId/{orderId}`). Nie
+należy do usług domyślnych (w sandboxie odpowiedziała HTTP 401 `Incorrect authentication`), a plugin potrzebuje jej,
+żeby zapisać końcowy status zwrotów. Bez niej zwroty z Syliusa nadal trafiają do Przelewy24 i płatność przechodzi
+na `refunded`, ale obsługa powiadomień o zwrotach kończy się błędem (HTTP 5xx przy synchronicznym transporcie payment
+requestów), status zwrotu w szczegółach płatności zostaje `pending`, a zwroty zlecone w panelu Przelewy24 nie są
+zapisywane. Nie jest potwierdzone, że włączenie usługi usuwa odpowiedź 401, ani czy konta produkcyjne mają ją domyślnie
+wyłączoną.
 
 Adres powiadomień jest wysyłany do Przelewy24 z każdą transakcją i każdym zwrotem, więc nie trzeba go ustawiać w panelu
 Przelewy24. Ma postać `https://<twój-sklep>/payment-methods/<KOD_METODY_PŁATNOŚCI>`. Aby dostawać powiadomienia
@@ -291,6 +298,11 @@ i niczego nie zmienia, więc powiadomienie zostanie ponowione. Zwroty, które AP
 znanego statusu albo kwoty, są pomijane (dwa ostatnie przypadki z ostrzeżeniem w logu) i liczą się jak niepokazane: pominięty zwrot zlecony
 w Syliusie jest ponawiany do wyczerpania prób, więc sprawdź ostrzeżenie w logu i zwrot w panelu Przelewy24.
 
+Odczyt zwrotów wymaga usługi `refund/by/orderId` włączonej dla konta Przelewy24 (zob. [Konfiguracja](#konfiguracja)).
+Gdy API odrzuca dane dostępowe pluginu (HTTP 401/403), obsługa powiadomienia kończy się błędem (HTTP 5xx przy
+synchronicznym transporcie payment requestów) i niczego nie zmienia, więc status zwrotu w szczegółach płatności zostaje
+`pending`.
+
 Gdy zwroty zlecone w panelu Przelewy24 pokrywają już całą płatność, plugin nie wywołuje Przelewy24 i kończy payment
 request zwrotu.
 
@@ -341,16 +353,22 @@ zwrotu dwa razy, nie zapisuje więcej, niż pokazuje Przelewy24, i nie przejmuje
 Potwierdzone w sandboxie Przelewy24 2026-12-22 (płatności przez publiczny sklep): rejestracja transakcji z Basic Auth,
 w którym loginem jest ID sklepu (posId), płatność zakończona podpisanym powiadomieniem (status `1`
 w `transaction/by/sessionId`, potem `transaction/verify`), przyjęcie przez `transaction/refund` zwrotu zleconego
-z Syliusa oraz transakcja opłacona starym linkiem po anulowaniu płatności w Syliusie, której nie zweryfikowano,
-a płatność pozostała anulowana. Przelewy24 ponowiło powiadomienie o tej niezweryfikowanej transakcji w odstępach
-3, 5 i 15 minut, mimo że na każde powiadomienie odpowiedziano HTTP 200.
+z Syliusa, przyjęcie przez Przelewy24 zwrotu zleconego w panelu Przelewy24 oraz transakcja opłacona starym linkiem
+po anulowaniu płatności w Syliusie, której nie zweryfikowano, a płatność pozostała anulowana. Przelewy24 ponowiło
+powiadomienie o tej niezweryfikowanej transakcji w odstępach 3, 5 i 15 minut, mimo że na każde powiadomienie
+odpowiedziano HTTP 200.
 
 Plugin opiera się na [dokumentacji REST API Przelewy24](https://developers.przelewy24.pl/index.php?pl) (wersja 1.0.18).
 Poniższe punkty nie są jeszcze potwierdzone:
 
-- Powiadomienie o zwrocie zleconym z Syliusa nie przyszło w ciągu 54 minut, więc powiadomienia o zwrotach i końcowy
-  status zwrotu są pokryte tylko testami na atrapie API.
-- `refund/by/orderId` nie było wywoływane na prawdziwym API.
+- Zwroty zlecone przez API i w panelu Przelewy24 pozostały w sandboxie w stanie „oczekuje na realizację” przez ponad
+  5 godzin i nie przyszło żadne powiadomienie o zwrocie. Powiadomienia o zwrotach
+  i końcowy status zwrotu są zaimplementowane według dokumentacji i pokryte tylko testami na atrapie API.
+- `GET /api/v1/refund/by/orderId/{orderId}` odpowiedział na koncie sandboxowym HTTP 401 `Incorrect authentication`,
+  mimo że te same dane dostępowe działały dla `testAccess`, `transaction/register`, `transaction/verify`,
+  `transaction/refund` i `transaction/by/sessionId`. Dokumentacja Przelewy24 (sekcja „Adres IP i domyślne Web
+  Service”) podaje jako usługi domyślne tylko TransactionRegister, TransactionVerify, TransactionRefund, PaymentsMethods
+  i GetTransactionBySessionId; inne usługi włącza opiekun klienta Przelewy24 (zob. [Konfiguracja](#konfiguracja)).
 - Zwroty zlecone w panelu Przelewy24 są zgłaszane na domyślny adres powiadomień o zwrotach, jeśli jest ustawiony.
 - Powiadomienia o zwrotach i lista `refund/by/orderId` zawierają `requestId` zwrotów zleconych w panelu Przelewy24.
   Zwrot z panelu bez `requestId` albo nieobecny w API nie jest zapisywany.
@@ -405,13 +423,8 @@ Klasy oznaczone `@internal` (handlery poleceń, ich trait, `Api\Json`) nie są o
 ## Wersjonowanie
 
 Plugin stosuje wersjonowanie semantyczne. Funkcje są oznaczane jako przestarzałe w wydaniach 1.x i usuwane w 2.0.
-Zob. [CHANGELOG.md](CHANGELOG.md).
-
-Wersja 0.9 poprzedza 1.0, bo części założeń, w tym powiadomień o zwrotach i zwrotów zleconych w panelu
-Przelewy24, nie potwierdzono jeszcze w sandboxie Przelewy24
-(zob. [Założenia niepotwierdzone jeszcze w sandboxie Przelewy24](#założenia-niepotwierdzone-jeszcze-w-sandboxie-przelewy24)).
-Do wersji 1.0 API i konfiguracja pluginu mogą się zmienić w wydaniu minor. Przed uruchomieniem produkcyjnym przetestuj
-płatności, powiadomienia, anulowanie i zwroty na własnym koncie sandboxowym Przelewy24.
+Zob. [CHANGELOG.md](CHANGELOG.md). Przed uruchomieniem produkcyjnym przetestuj płatności, powiadomienia, anulowanie
+i zwroty na własnym koncie sandboxowym Przelewy24.
 
 ## Rozwój
 

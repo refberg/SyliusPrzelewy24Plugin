@@ -5,7 +5,7 @@ and removed in 2.0.
 
 ## Unreleased
 
-## 0.9.0 (2026-12-21)
+## 1.0.0 (2026-12-22)
 
 First release.
 

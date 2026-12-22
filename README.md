@@ -65,11 +65,10 @@ uses the winzou adapter (`winzou_state_machine` in `sylius_state_machine_abstrac
 
 ## Installation
 
-1. Add the GitHub repository (version 0.9 is not published on Packagist) and install the package:
+1. Install the package:
 
    ```bash
-   composer config repositories.refberg-sylius-przelewy24-plugin vcs https://github.com/refberg/SyliusPrzelewy24Plugin
-   composer require refberg/sylius-przelewy24-plugin:^0.9
+   composer require refberg/sylius-przelewy24-plugin
    ```
 
 2. Register the bundle in `config/bundles.php`, if Symfony Flex did not do it:
@@ -115,6 +114,14 @@ The CRC key and the API key are never shown again after saving. Leave the fields
 The plugin calls the API with Basic authentication: the shop ID (posId) as the login and the API key as the password.
 Add the IP address of your server in the Przelewy24 panel (My account → My data → API data and configuration),
 otherwise the API rejects the requests.
+
+Ask Przelewy24 to enable the `refund/by/orderId` service (`GET /api/v1/refund/by/orderId/{orderId}`) for your account.
+It is not one of the default services (in the sandbox it answered HTTP 401 `Incorrect authentication`), and the plugin
+needs it to record the final status of refunds. Without it, refunds from Sylius are still sent to Przelewy24 and the
+payment becomes `refunded`, but refund notifications fail (HTTP 5xx with the synchronous payment request transport),
+the refund status in the payment details stays `pending`, and refunds made in the Przelewy24 panel are not recorded.
+It is not confirmed that enabling the service removes the 401, nor whether production accounts have it disabled by
+default.
 
 The notification URL is sent to Przelewy24 with every transaction and refund, so it does not have to be configured
 in the Przelewy24 panel. It is `https://<your-shop>/payment-methods/<PAYMENT_METHOD_CODE>`. To receive notifications
@@ -297,6 +304,11 @@ endpoint answers with HTTP 5xx and changes nothing, so the notification is retri
 `requestId`, a known status or an amount are skipped (the last two with a warning in the log) and count as not listed: a skipped refund requested by Sylius
 is retried until the retries run out, so check the log for the warning and the refund in the Przelewy24 panel.
 
+Reading the refunds needs the `refund/by/orderId` service enabled for the Przelewy24 account (see
+[Configuration](#configuration)). When the API rejects the plugin credentials (HTTP 401/403), the notification fails
+(HTTP 5xx with the synchronous payment request transport) and changes nothing, so the refund status in the payment
+details stays `pending`.
+
 When refunds made in the Przelewy24 panel already cover the whole payment, the plugin does not call Przelewy24 and
 completes the refund payment request.
 
@@ -349,16 +361,23 @@ the payment details.
 Confirmed in the Przelewy24 sandbox on 2026-12-22 (payments through a public shop): transaction registration with
 Basic authentication using the shop ID (posId) as the login, a payment completed by its signed notification (status `1`
 of `transaction/by/sessionId`, then `transaction/verify`), a refund requested from Sylius accepted by
-`transaction/refund`, and a transaction paid on its old link after the payment was cancelled in Sylius, which was not
-verified, and the payment stayed cancelled. Przelewy24 repeated the notification of that unverified transaction at
-intervals of 3, 5 and 15 minutes, although each notification was answered with HTTP 200.
+`transaction/refund`, a refund made in the Przelewy24 panel accepted by Przelewy24, and a transaction paid on its old
+link after the payment was cancelled in Sylius, which was not verified, and the payment stayed cancelled. Przelewy24
+repeated the notification of that unverified transaction at intervals of 3, 5 and 15 minutes, although each
+notification was answered with HTTP 200.
 
 It follows the [Przelewy24 REST API documentation](https://developers.przelewy24.pl/index.php?en) (version 1.0.18).
 These points are not confirmed yet:
 
-- No refund notification arrived within 54 minutes of the refund requested from Sylius, so refund notifications and
-  the final refund status are covered by tests against the fake API only.
-- `refund/by/orderId` has not been called on the real API.
+- Refunds requested through the API and in the Przelewy24 panel stayed pending ("oczekuje na realizację") in the
+  sandbox for more than 5 hours, and no refund notification arrived. Refund notifications and
+  the final refund status are implemented according to the documentation and covered by tests against the fake API only.
+- `GET /api/v1/refund/by/orderId/{orderId}` answered HTTP 401 `Incorrect authentication` on the sandbox account,
+  although the same credentials worked for `testAccess`, `transaction/register`, `transaction/verify`,
+  `transaction/refund` and `transaction/by/sessionId`. The Przelewy24 documentation (section "Adres IP i domyślne Web
+  Service") lists only TransactionRegister, TransactionVerify, TransactionRefund, PaymentsMethods and
+  GetTransactionBySessionId as default services; other services are enabled by the Przelewy24 account manager
+  (see [Configuration](#configuration)).
 - Refunds made in the Przelewy24 panel are notified to the default refund notification URL, when it is set.
 - Refund notifications and the `refund/by/orderId` list carry the `requestId` of refunds made in the Przelewy24 panel.
   A panel refund without `requestId`, or not listed by the API, is not recorded.
@@ -415,13 +434,8 @@ promise.
 ## Versioning
 
 The plugin follows semantic versioning. Features are deprecated in a 1.x release and removed in 2.0.
-See [CHANGELOG.md](CHANGELOG.md).
-
-Version 0.9 is released before 1.0 because some assumptions, among them refund notifications and refunds made in the
-Przelewy24 panel, have not been confirmed in the Przelewy24 sandbox yet
-(see [Assumptions not yet confirmed in the Przelewy24 sandbox](#assumptions-not-yet-confirmed-in-the-przelewy24-sandbox)).
-Until 1.0, the plugin API and configuration may change in a minor release. Before going to production, test payments,
-notifications, cancellations and refunds on your own Przelewy24 sandbox account.
+See [CHANGELOG.md](CHANGELOG.md). Before going to production, test payments, notifications, cancellations and refunds
+on your own Przelewy24 sandbox account.
 
 ## Development
 
