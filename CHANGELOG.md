@@ -5,11 +5,13 @@ and removed in 2.0.
 
 ## Unreleased
 
+## 1.0.2 (2026-12-30)
+
 ### Fixed
 
-- The status check continues with the older open Przelewy24 transactions of the payment when reading a newer one fails
-  with an API error other than HTTP 404 (which was already skipped); before, a paid older transaction waited for its
-  notification.
+- The status check continues with the older open Przelewy24 transactions of the payment when reading or
+  verifying a newer one fails with an API error other than HTTP 404 (which was already skipped); before, a paid older
+  transaction waited for its notification.
 
 ## 1.0.1 (2026-12-22)
 

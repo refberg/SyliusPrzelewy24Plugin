@@ -395,8 +395,9 @@ Poniższe punkty nie są jeszcze potwierdzone:
 - Czy `transaction/by/sessionId` dla zarejestrowanej, nieopłaconej transakcji zwraca status `0`, czy 404. Sprawdzenie
   statusu takiej transakcji w sandboxie zostawiło płatność w stanie `new`, co plugin robi przy obu odpowiedziach.
 - Odpowiedź Przelewy24 na `transaction/by/sessionId` wywołane z danymi innego sprzedawcy. Sprawdzanie statusu pomija
-  404 jak nieopłaconą transakcję, a przy każdym innym błędzie kończy się niepowodzeniem. Sprawdzanie statusu transakcji
-  zarejestrowanych przez metody Przelewy24 różnych sprzedawców jest pokryte tylko testami jednostkowymi.
+  404 jak nieopłaconą transakcję, a przy każdym innym błędzie kończy się niepowodzeniem, ale po błędzie API sprawdza
+  jeszcze starsze otwarte transakcje tej płatności. Sprawdzanie statusu transakcji zarejestrowanych przez metody
+  Przelewy24 różnych sprzedawców jest pokryte tylko testami jednostkowymi.
 
 ## Bezpieczeństwo
 
