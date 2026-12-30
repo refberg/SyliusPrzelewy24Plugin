@@ -7,6 +7,8 @@ namespace Tests\Refberg\SyliusPrzelewy24Plugin\Unit\CommandHandler;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Refberg\SyliusPrzelewy24Plugin\Api\Exception\Przelewy24ApiException;
+use Refberg\SyliusPrzelewy24Plugin\Api\Exception\Przelewy24Exception;
+use Refberg\SyliusPrzelewy24Plugin\Api\Exception\Przelewy24TransportException;
 use Refberg\SyliusPrzelewy24Plugin\Api\Model\Transaction;
 use Refberg\SyliusPrzelewy24Plugin\Command\StatusPaymentRequest;
 use Refberg\SyliusPrzelewy24Plugin\CommandHandler\StatusPaymentRequestHandler;
@@ -14,6 +16,7 @@ use Refberg\SyliusPrzelewy24Plugin\Config\CredentialsResolver;
 use Refberg\SyliusPrzelewy24Plugin\Config\Przelewy24Credentials;
 use Refberg\SyliusPrzelewy24Plugin\Payment\PaymentDetails;
 use Refberg\SyliusPrzelewy24Plugin\Payment\PaymentLockerInterface;
+use Refberg\SyliusPrzelewy24Plugin\Payment\PaymentStateApplier;
 use Refberg\SyliusPrzelewy24Plugin\Payment\PaymentStateApplierInterface;
 use Refberg\SyliusPrzelewy24Plugin\Payment\PaymentSynchronizerInterface;
 use Refberg\SyliusPrzelewy24Plugin\Przelewy24Gateway;
@@ -126,6 +129,65 @@ final class StatusPaymentRequestHandlerTest extends TestCase
         self::assertSame(PaymentRequestInterface::STATE_PROCESSING, $capture->getState());
         self::assertSame('warning', $logger->records[0]['level'] ?? null);
         self::assertSame(['payment_id' => 42, 'reason' => 'Verifying transaction failed (HTTP 503).'], $logger->records[0]['context']);
+    }
+
+    public function test_older_paid_transaction_completes_the_payment_when_reading_the_newest_one_fails(): void
+    {
+        $method = self::p24Method();
+        $payment = self::payment($method, ['s-1', 's-2']);
+        $otherMethod = new PaymentMethod();
+        $otherMethod->setCode('BANK_TRANSFER');
+        $payment->setMethod($otherMethod);
+        $capture = self::request($payment, $method, PaymentRequestInterface::ACTION_CAPTURE, PaymentRequestInterface::STATE_PROCESSING, 's-1');
+        $newestCapture = self::request($payment, $method, PaymentRequestInterface::ACTION_CAPTURE, PaymentRequestInterface::STATE_PROCESSING, 's-2');
+        $statusRequest = self::request($payment, $method, PaymentRequestInterface::ACTION_STATUS, PaymentRequestInterface::STATE_NEW, null);
+        $synchronizer = self::createStub(PaymentSynchronizerInterface::class);
+        $synchronizer->method('synchronize')->willReturnCallback(static fn (Payment $synchronized, string $sessionId): string => 's-2' === $sessionId
+            ? throw new Przelewy24ApiException('failed', 503)
+            : (new PaymentStateApplier(new PaymentStateMachine()))->apply($synchronized, new Transaction($sessionId, 1001, Transaction::STATUS_PAYMENT_MADE, 1500, 'PLN')));
+
+        $this->invoke($statusRequest, [$capture, $newestCapture, $statusRequest], $synchronizer);
+
+        self::assertSame(PaymentInterface::STATE_COMPLETED, $payment->getState());
+        self::assertSame('s-1', PaymentDetails::of($payment)->getCompletedSessionId());
+        self::assertSame($method, $payment->getMethod());
+        self::assertSame(PaymentRequestInterface::STATE_COMPLETED, $capture->getState());
+        self::assertSame(PaymentRequestInterface::STATE_PROCESSING, $newestCapture->getState());
+        self::assertSame(PaymentRequestInterface::STATE_FAILED, $statusRequest->getState());
+        self::assertSame(['error' => 'failed'], $statusRequest->getResponseData());
+    }
+
+    /**
+     * @param list<string> $expectedChecks
+     */
+    #[TestWith([new Przelewy24ApiException('s-3 failed', 503), ['s-3', 's-2', 's-1'], 's-3 failed'])]
+    #[TestWith([new Przelewy24ApiException('s-3 not found', 404), ['s-3', 's-2', 's-1'], 's-2 failed'])]
+    #[TestWith([new Przelewy24TransportException('unreachable'), ['s-3'], 'unreachable'])]
+    public function test_only_an_unreachable_przelewy24_stops_the_check_and_the_first_error_is_reported(Przelewy24Exception $exception, array $expectedChecks, string $expectedReason): void
+    {
+        $method = self::p24Method();
+        $payment = self::payment($method, ['s-1', 's-2', 's-3']);
+        $statusRequest = self::request($payment, $method, PaymentRequestInterface::ACTION_STATUS, PaymentRequestInterface::STATE_NEW, null);
+        $checked = [];
+        $synchronizer = self::createStub(PaymentSynchronizerInterface::class);
+        $synchronizer->method('synchronize')->willReturnCallback(static function (PaymentInterface $synchronized, string $sessionId) use (&$checked, $exception): string {
+            $checked[] = $sessionId;
+
+            throw 's-3' === $sessionId ? $exception : new Przelewy24ApiException($sessionId . ' failed', 500);
+        });
+        $logger = new MemoryLogger();
+
+        $this->invoke($statusRequest, [$statusRequest], $synchronizer, $logger);
+
+        self::assertSame($expectedChecks, $checked);
+        self::assertSame(PaymentRequestInterface::STATE_FAILED, $statusRequest->getState());
+        self::assertSame(['error' => $expectedReason], $statusRequest->getResponseData());
+        self::assertSame([[
+            'level' => 'warning',
+            'message' => 'Could not check Przelewy24 transaction status.',
+            'context' => ['payment_id' => 42, 'reason' => $expectedReason],
+        ]], $logger->records);
+        self::assertSame(PaymentInterface::STATE_NEW, $payment->getState());
     }
 
     public function test_paid_method_is_restored_when_reading_an_older_transaction_fails(): void

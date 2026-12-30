@@ -404,8 +404,9 @@ These points are not confirmed yet:
 - Whether `transaction/by/sessionId` of a registered, unpaid transaction answers status `0` or 404. The status check of
   such a transaction in the sandbox kept the payment `new`, which the plugin does for both answers.
 - What Przelewy24 answers when `transaction/by/sessionId` is called with the credentials of another merchant. The status
-  check skips a 404 like an unpaid transaction and fails on any other error. The status check of transactions
-  registered by Przelewy24 methods of different merchants is covered by unit tests only.
+  check skips a 404 like an unpaid transaction and fails on any other error, but after an API error it still checks
+  the older open transactions of the payment. The status check of transactions registered by Przelewy24 methods of
+  different merchants is covered by unit tests only.
 
 ## Security notes
 

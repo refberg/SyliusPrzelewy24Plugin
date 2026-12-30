@@ -288,6 +288,27 @@ final class ShopPaymentFlowTest extends IntegrationTestCase
         self::assertSame(Transaction::STATUS_ADVANCE_PAYMENT, $this->p24->transaction($firstSessionId)['status']);
     }
 
+    public function test_return_from_przelewy24_completes_the_payment_paid_with_the_older_transaction_when_reading_the_newer_one_fails(): void
+    {
+        $payment = $this->createPlacedOrder();
+        $this->payInShop();
+        $paidSessionId = $this->p24->lastSessionId();
+        $this->finalizeCaptureRequests(PaymentRequestTransitions::TRANSITION_FAIL);
+        $this->payInShop();
+        $newerSessionId = $this->p24->lastSessionId();
+        self::assertNotSame($paidSessionId, $newerSessionId);
+        $this->p24->pay($paidSessionId);
+        $this->p24->failNextRequest(503, pathPattern: '#/transaction/by/sessionId/' . $newerSessionId . '$#');
+
+        self::assertTrue($this->returnFromPrzelewy24($newerSessionId)->isRedirect());
+
+        $payment = $this->reloadPayment($payment);
+        self::assertSame('completed', $payment->getState());
+        self::assertSame($paidSessionId, PaymentDetails::of($payment)->getCompletedSessionId());
+        self::assertCount(1, $this->p24->requests('PUT', '#^/api/v1/transaction/verify$#'));
+        self::assertSame(PaymentRequestInterface::STATE_FAILED, $this->paymentRequests(PaymentRequestInterface::ACTION_STATUS)[0]->getState());
+    }
+
     public function test_transient_przelewy24_error_returns_5xx_so_przelewy24_retries(): void
     {
         $payment = $this->createPlacedOrder();
