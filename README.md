@@ -49,6 +49,9 @@ fail with HTTP 500 (`NonUniqueResultException` in Sylius); before 2.2.10, Sylius
 `refund` payment request action. Use the latest 2.2.x or 2.3.x release: older releases have known security
 vulnerabilities (Composer refuses to install them unless you disable its security blocking).
 
+As of 2026-12-30, Composer cannot make a new installation on Symfony 6.4 either, unless its security blocking is
+disabled: the API Platform releases that support Symfony 6.4 have known vulnerabilities. Use Symfony 7.4 or newer.
+
 API Platform 5.1 is not supported yet: with Sylius 2.3.5, the API Platform alias
 `ApiPlatform\Metadata\UriVariablesFromIriInterface` points to a Sylius class that does not implement that interface,
 and with Sylius 2.3.6 the same happens when `api-platform/metadata` 5.1 is installed with `api-platform/symfony` 5.0.
@@ -410,7 +413,8 @@ These points are not confirmed yet:
 - Refunds are sent to Przelewy24 only for a payment that is already refunded in Sylius, so they cannot be triggered
   through the shop API.
 - Secrets and signatures are never logged or put into payment request data. Exception messages contain only HTTP status
-  codes and the Przelewy24 error text.
+  codes and the Przelewy24 error text. The previous exception can add
+  the network or JSON error with the URL, or the payment method code and the name of a missing or invalid setting.
 - Przelewy24 traffic goes through the `refberg_przelewy24.http_client` service (an alias of `http_client`). You can
   override it, for example to use a proxy.
 

@@ -48,6 +48,9 @@ błędem HTTP 500 (`NonUniqueResultException` w Syliusie); przed 2.2.10 Sylius n
 żądania płatności. Używaj najnowszego wydania 2.2.x lub 2.3.x: starsze wydania mają znane podatności (Composer
 odmawia ich instalacji, jeśli nie wyłączysz blokady bezpieczeństwa).
 
+Stan na 2026-12-30: Composer nie wykona też nowej instalacji na Symfony 6.4 bez wyłączenia blokady bezpieczeństwa, bo
+wydania API Platform obsługujące Symfony 6.4 mają znane podatności. Używaj Symfony 7.4 lub nowszego.
+
 API Platform 5.1 nie jest jeszcze obsługiwane: z Syliusem 2.3.5 alias API Platform
 `ApiPlatform\Metadata\UriVariablesFromIriInterface` wskazuje klasę Syliusa, która nie implementuje tego interfejsu,
 a z Syliusem 2.3.6 dzieje się to samo, gdy `api-platform/metadata` 5.1 jest zainstalowane z `api-platform/symfony` 5.0.
@@ -400,7 +403,8 @@ Poniższe punkty nie są jeszcze potwierdzone:
 - Sekrety są przechowywane w konfiguracji bramki, którą Sylius szyfruje.
 - Zwroty trafiają do Przelewy24 tylko dla płatności już zwróconej w Syliusie, więc nie da się ich wywołać przez API sklepu.
 - Sekrety i podpisy nigdy nie trafiają do logów ani danych payment requestów. Komunikaty wyjątków zawierają tylko kody HTTP
-  i tekst błędu Przelewy24.
+  i tekst błędu Przelewy24. Poprzedni wyjątek może dodać
+  błąd sieci lub JSON z adresem URL albo kod metody płatności i nazwę brakującego lub błędnego ustawienia.
 - Ruch do Przelewy24 idzie przez serwis `refberg_przelewy24.http_client` (alias `http_client`). Możesz go nadpisać,
   np. żeby użyć proxy.
 
