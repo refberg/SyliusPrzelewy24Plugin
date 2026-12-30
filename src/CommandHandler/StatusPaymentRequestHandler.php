@@ -8,6 +8,7 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Refberg\SyliusPrzelewy24Plugin\Api\Exception\Przelewy24ApiException;
 use Refberg\SyliusPrzelewy24Plugin\Api\Exception\Przelewy24Exception;
+use Refberg\SyliusPrzelewy24Plugin\Api\Exception\Przelewy24TransportException;
 use Refberg\SyliusPrzelewy24Plugin\Command\StatusPaymentRequest;
 use Refberg\SyliusPrzelewy24Plugin\Config\CredentialsResolverInterface;
 use Refberg\SyliusPrzelewy24Plugin\Config\InvalidConfigurationException;
@@ -60,6 +61,7 @@ final readonly class StatusPaymentRequestHandler
         $paymentRequest = $this->paymentRequestProvider->provide($command);
         $payment = self::corePayment($paymentRequest);
         $paid = null;
+        $firstError = null;
 
         try {
             $method = $paymentRequest->getMethod();
@@ -83,21 +85,26 @@ final readonly class StatusPaymentRequestHandler
                 }
 
                 try {
-                    $result = $this->synchronizer->synchronize($payment, $sessionId, $transactionCredentials);
-                } catch (Przelewy24ApiException $exception) {
+                    if (PaymentStateApplierInterface::RESULT_COMPLETED === $this->synchronizer->synchronize($payment, $sessionId, $transactionCredentials)) {
+                        $paid = [$transactionMethod, $sessionId];
+                    }
+                } catch (Przelewy24Exception $exception) {
                     // Assumption (not confirmed in the sandbox): an unpaid transaction may be reported as not found.
-                    if ($exception->isNotFound()) {
+                    if ($exception instanceof Przelewy24ApiException && $exception->isNotFound()) {
                         continue;
                     }
 
-                    throw $exception;
-                }
-
-                if (PaymentStateApplierInterface::RESULT_COMPLETED === $result) {
-                    $paid = [$transactionMethod, $sessionId];
+                    $firstError ??= $exception;
+                    // Every further timeout would keep the payment locked longer.
+                    if ($exception instanceof Przelewy24TransportException) {
+                        break;
+                    }
                 }
             }
             $this->closeCaptureRequests($this->paymentRequestRepository, $payment);
+            if ($firstError instanceof Przelewy24Exception) {
+                throw $firstError;
+            }
         } catch (Przelewy24Exception|InvalidConfigurationException $exception) {
             $this->logger->warning('Could not check Przelewy24 transaction status.', [
                 'payment_id' => $payment->getId(),
