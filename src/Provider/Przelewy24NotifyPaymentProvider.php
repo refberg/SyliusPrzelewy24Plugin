@@ -48,8 +48,8 @@ final readonly class Przelewy24NotifyPaymentProvider implements NotifyPaymentPro
     {
         try {
             $credentials = $this->credentialsResolver->resolve($paymentMethod);
-        } catch (InvalidConfigurationException) {
-            throw new ServiceUnavailableHttpException(null, 'Przelewy24 payment method is not configured.');
+        } catch (InvalidConfigurationException $exception) {
+            throw new ServiceUnavailableHttpException(null, 'Przelewy24 payment method is not configured.', $exception);
         }
 
         $notification = $this->notificationParser->parse($request->getContent(), $credentials);

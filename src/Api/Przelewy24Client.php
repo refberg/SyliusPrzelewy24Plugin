@@ -222,12 +222,12 @@ final readonly class Przelewy24Client implements Przelewy24ClientInterface
             } catch (DecodingExceptionInterface) {
                 $data = [];
             }
-        } catch (TransportExceptionInterface) {
+        } catch (TransportExceptionInterface $exception) {
             $this->logger->warning('Przelewy24 API is unreachable.', ['method' => $method, 'path' => $path]);
 
-            throw new Przelewy24TransportException('Could not reach Przelewy24 API.');
-        } catch (HttpClientExceptionInterface) {
-            throw new Przelewy24TransportException('Przelewy24 API returned an unreadable response.');
+            throw new Przelewy24TransportException('Could not reach Przelewy24 API.', previous: $exception);
+        } catch (HttpClientExceptionInterface $exception) {
+            throw new Przelewy24TransportException('Przelewy24 API returned an unreadable response.', previous: $exception);
         }
 
         return [$statusCode, $data];
